@@ -812,6 +812,30 @@ table.data th { position: sticky; top: 0; background: var(--panel-2); font-weigh
 .coin-note svg:last-child:not(:first-child) { margin-left: auto; }
 .coin.clickable .coin-note { align-items: center; }
 
+/* Kauf-Bilder einlesen */
+.pos-sec-b { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.pos-empty-b { display: flex; gap: 8px; flex-wrap: wrap; }
+.buy-steps { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--panel-2); font-size: 14px; color: var(--ink-2); }
+.buy-steps > div { display: flex; gap: 10px; align-items: center; }
+.buy-steps svg { flex: none; width: 17px; height: 17px; color: var(--btc); }
+.buy-pick { display: flex; gap: 8px; flex-wrap: wrap; }
+.buy-pick .btn { flex: 1 1 180px; }
+.buy-row { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "ck img img" ". m a" ". d c" ". n n"; }
+.buy-row:not(:has(.buy-crop)) { grid-template-areas: "ck m a" ". d c" ". n n"; }
+.buy-crop { grid-area: img; display: block; max-width: 100%; max-height: 64px; justify-self: end; border-radius: 8px; background: #000; }
+.buy-f { position: relative; display: block; min-width: 0; }
+.buy-f .scan-in { padding-right: 42px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.buy-f > span { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-size: 12px; font-weight: 600; color: var(--ink-3); pointer-events: none; }
+.buy-row .scan-a .scan-in { text-align: right; }
+.buy-row .buy-px { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: right; }
+.buy-row .buy-px b.pos { color: var(--pos); } .buy-row .buy-px b.neg, .buy-row .buy-px .neg { color: var(--neg); }
+.buy-row.off > .buy-f, .buy-row.off > .scan-d, .buy-row.off > .buy-px { opacity: .5; }
+.buy-row .warn-t { display: inline-flex; gap: 4px; align-items: center; color: var(--warn); font-weight: 600; }
+.buy-row .warn-t svg { width: 13px; height: 13px; }
+.buy-row.odd .buy-f .scan-in { border-color: color-mix(in srgb, var(--st-warn) 60%, transparent); }
+.buy-f > .buy-q { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); height: 26px; padding: 0 7px; border: 0; border-radius: 7px; background: var(--panel); color: var(--ink-2); font-size: 12px; font-weight: 650; cursor: pointer; }
+.buy-f:has(.buy-q) .scan-in { padding-right: 60px; }
+
 </style>
 </head>
 <body>
@@ -846,6 +870,7 @@ table.data th { position: sticky; top: 0; background: var(--panel-2); font-weigh
 </div>
 <input type="file" id="scan-shot" accept="image/*" multiple hidden>
 <input type="file" id="scan-receipt" accept="image/*" capture="environment" hidden>
+<input type="file" id="scan-buy" accept="image/*" multiple hidden>
 <div id="modal-host"></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <noscript><p style="padding:24px;font:16px system-ui">Kassensturz braucht JavaScript.</p></noscript>
@@ -862,7 +887,7 @@ table.data th { position: sticky; top: 0; background: var(--panel-2); font-weigh
    ====================================================================== */
 
 /* ---------- App-Version (wird beim Bauen eingesetzt) ---------- */
-const APP = { version: "1.5.0", build: "b0bc210a63", date: "2026-11-05" };
+const APP = { version: "1.6.0", build: "b1938265d0", date: "2026-12-05" };
 
 /* ---------- Konstanten ---------- */
 const CURS = ["EUR", "USDT", "BTC"];
@@ -1981,6 +2006,16 @@ async function loadDemo() {
    ====================================================================== */
 const CHANGELOG = [
   {
+    v: "1.6.0",
+    date: "2026-12-05",
+    items: [
+      "Neu: Kauf-Bilder einfügen – Foto oder Screenshot von deinen BTC-Käufen (z. B. Swap-Verlauf USDT → BTC) bei Konten einlesen, die App legt daraus Positionen an",
+      "Die App prüft selbst, ob es den Kauf schon gibt: schon übernommen, gleiche Position oder eine passende Buchung – so entstehen keine Doppelbuchungen",
+      "Zu jedem erkannten Kauf siehst du den Ausschnitt aus deinem Bild zum Nachprüfen; auffällige Preise werden markiert",
+      "„Empfangen“-Einträge aus der Wallet zählen nicht als Kaufpreis – dort steht nur der heutige Wert",
+    ],
+  },
+  {
     v: "1.5.0",
     date: "2026-11-05",
     items: [
@@ -2355,6 +2390,11 @@ function coinLineHtml(c) {
   return '<button class="coin-line" type="button" data-act="pos-coin" data-cur="' + c + '"><span>' + (p.accs.length > 1 ? "Alle Konten: " : "") + "Ø Kaufpreis " + fmtPx(p.avg, p.quote) +
     (p.pct != null ? ' · <b class="' + plClass(p.pct) + '">' + fmtPct(p.pct * 100, { sign: true }) + "</b> (" + fmtAmt(p.pl, p.quote, { sign: true }) + ")" : "") + "</span>" + icon("right", "sm") + "</button>";
 }
+/** Konten-Seite, Gruppe Bitcoin: Käufe aus Bildern übernehmen. */
+function buyScanLineHtml() {
+  if (!btcAccounts().length) return "";
+  return '<button class="coin-line" type="button" data-act="buy-scan">' + icon("image", "sm") + "<span>Kauf-Bild einfügen – Käufe werden geprüft und als Position angelegt</span>" + icon("right", "sm") + "</button>";
+}
 /** Kurzinfo in der Kontozeile: „2 Positionen · +3,1 %“. */
 function accPosSub(a) {
   const ap = accountPositions(a.id);
@@ -2367,12 +2407,14 @@ function positionsSectionHtml(accId) {
   const ap = accountPositions(accId);
   if (!ap) return "";
   const c = ap.c;
-  const addBtn = '<button class="btn btn-sm" type="button" data-act="pos-new" data-acc="' + esc(accId) + '" data-back="1">' + icon("plus", "sm") + "Position hinzufügen</button>";
-  let h = '<div class="sec-title pos-sec"><span>Positionen</span>' + (ap.list.length ? addBtn : "") + "</div>";
+  const imgBtn = c === "BTC" ? '<button class="btn btn-sm" type="button" data-act="buy-scan" data-acc="' + esc(accId) + '">' + icon("image", "sm") + "Kauf-Bild</button>" : "";
+  const addBtn = '<button class="btn btn-sm" type="button" data-act="pos-new" data-acc="' + esc(accId) + '" data-back="1">' + icon("plus", "sm") + "Position</button>";
+  let h = '<div class="sec-title pos-sec"><span>Positionen</span><span class="pos-sec-b">' + imgBtn + (ap.list.length ? addBtn : "") + "</span></div>";
   if (!ap.list.length) {
     return h + '<div class="coin coin-empty"><p>Jeder Kauf eine eigene Position: mit eigenem Einkaufspreis und eigenem Gewinn – und das Konto zeigt die Summe. ' +
       (ap.free > 0 ? "Fang mit den " + fmtAmt(ap.free, c) + " an, die schon auf dem Konto sind." : "") + "</p>" +
-      '<button class="btn btn-primary btn-sm" type="button" data-act="pos-new" data-acc="' + esc(accId) + '" data-back="1">' + icon("plus", "sm") + (ap.free > 0 ? "Einkaufspreis eintragen" : "Erste Position") + "</button></div>";
+      '<div class="pos-empty-b"><button class="btn btn-primary btn-sm" type="button" data-act="pos-new" data-acc="' + esc(accId) + '" data-back="1">' + icon("plus", "sm") + (ap.free > 0 ? "Einkaufspreis eintragen" : "Erste Position") + "</button>" +
+      (c === "BTC" ? '<button class="btn btn-sm" type="button" data-act="buy-scan" data-acc="' + esc(accId) + '">' + icon("image", "sm") + "Aus Kauf-Bild</button>" : "") + "</div></div>";
   }
   const t = ap.total;
   if (t.qty > 0) {
@@ -2502,30 +2544,41 @@ function openPositionForm(o = {}) {
         }
       }
       const pid = pos ? pos.id : newId("pos");
-      const ops = [];
-      const doc = { accountId: accId, qty: round(qty, coinDec(c)), paid: round(paid, 6), quote: q, date, note, createdAt: pos ? pos.createdAt || Date.now() : Date.now(), updatedAt: Date.now() };
-      if (pos && pos.demo) doc.demo = true;
-      if (mode === "buy") {
-        const old = pos && pos.txId ? S.data.tx.get(pos.txId) : null;
-        const tid = old ? old.id : newId("tx");
-        const base = old ? stripId(old) : { createdAt: Date.now() };
-        delete base.toAccountId; delete base.toAmount; delete base.category;
-        const label = note || c + "-Kauf";
-        const e = pay ? toEUR(paid, pay.currency) : toEUR(qty, c);
-        const tx = Object.assign(base, pay
-          ? { kind: "transfer", accountId: pay.id, amount: round(paid, 6), toAccountId: accId, toAmount: round(qty, coinDec(c)) }
-          : { kind: "adjust", accountId: accId, amount: round(qty, coinDec(c)) },
-          { date, note: label, eur: e == null ? null : round(e, 2), posId: pid, updatedAt: Date.now() });
-        ops.push(["tx", tid, "set", tx]);
-        doc.txId = tid;
-        if (isNew) ops.push(["meta", "app", "update", { lastPosPay: payId }]);
-      }
-      ops.push(["positions", pid, "set", doc]);
+      const ops = positionOps({ pid, pos, accId, c, mode, payId, qty, paid, quote: q, date, note });
+      if (isNew && mode === "buy") ops.push(["meta", "app", "update", { lastPosPay: payId }]);
       await dbBatch(ops);
       toast(isNew ? "Position " + n + " gespeichert" : "Position gespeichert");
       if (o.back) openAccountDetail(accId); else closeModal();
     }),
   });
+}
+/** Speicher-Schritte für eine Position – bei „Neu gekauft“ (mode buy) samt Kauf-Buchung:
+    Umbuchung vom Zahlkonto (payId) oder Kontostand-Korrektur. paid ist in der Währung des Zahlkontos bzw. in quote. */
+function positionOps(o) {
+  const c = o.c;
+  const pay = o.payId ? S.data.accounts.get(o.payId) : null;
+  const doc = Object.assign(o.pos ? stripId(o.pos) : {}, {
+    accountId: o.accId, qty: round(o.qty, coinDec(c)), paid: round(o.paid, 6), quote: pay ? pay.currency : o.quote, date: o.date, note: o.note || "",
+    createdAt: o.pos ? o.pos.createdAt || Date.now() : Date.now(), updatedAt: Date.now(),
+  }, o.extra || {});
+  const ops = [];
+  if (o.mode === "buy") {
+    const old = o.pos && o.pos.txId ? S.data.tx.get(o.pos.txId) : null;
+    const tid = old ? old.id : newId("tx");
+    const base = old ? stripId(old) : { createdAt: Date.now() };
+    delete base.toAccountId; delete base.toAmount; delete base.category;
+    const e = pay ? toEUR(o.paid, pay.currency) : toEUR(o.qty, c);
+    const tx = Object.assign(base, pay
+      ? { kind: "transfer", accountId: pay.id, amount: round(o.paid, 6), toAccountId: o.accId, toAmount: round(o.qty, coinDec(c)) }
+      : { kind: "adjust", accountId: o.accId, amount: round(o.qty, coinDec(c)) },
+      { date: o.date, note: o.note || c + "-Kauf", eur: e == null ? null : round(e, 2), posId: o.pid, updatedAt: Date.now() });
+    if (o.time) tx.time = o.time;
+    ops.push(["tx", tid, "set", tx]);
+    doc.txId = tid;
+  } else if (!o.linkTx) delete doc.txId;
+  if (o.linkTx) { doc.txId = o.linkTx; ops.push(["tx", o.linkTx, "update", { posId: o.pid }]); }
+  ops.push(["positions", o.pid, "set", doc]);
+  return ops;
 }
 async function posDelete(id) {
   const p = S.data.positions.get(id);
@@ -2601,6 +2654,248 @@ async function migrateCost() {
   }
   ops.push(["meta", "cost", "update", { migratedAt: Date.now() }]);
   await dbBatch(ops);
+}
+
+/* ---------- BTC-Käufe aus Bildern (Kaufbestätigung, Sparplan-Liste) ---------- */
+let BUY_ACC = null; // Konto, aus dem „Kauf-Bild“ geöffnet wurde
+function btcAccounts() { return accountsList(false).filter((a) => a.currency === "BTC"); }
+function openBuyScanSheet(accId) {
+  const accs = btcAccounts();
+  if (!accs.length) { toast("Leg zuerst ein Bitcoin-Konto an.", { action: "Konto anlegen", onAction: () => openAccountForm() }); return; }
+  BUY_ACC = accId && S.data.accounts.get(accId) ? accId : null;
+  const canPaste = !!(navigator.clipboard && navigator.clipboard.read);
+  const onPaste = (e) => {
+    const files = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => /^image\//.test(f.type));
+    if (files.length) { e.preventDefault(); scanBuys(files); }
+  };
+  document.addEventListener("paste", onPaste);
+  openModal({
+    title: "Kauf-Bild einlesen",
+    body: '<p style="margin:0">Screenshot oder Foto von einem BTC-Kauf – z. B. die Bestätigung deines Sparplans oder eine Liste mit mehreren Käufen.</p>' +
+      '<div class="buy-steps"><div>' + icon("image", "sm") + "<span>Ich lese Menge, Betrag und Datum aus</span></div><div>" + icon("check", "sm") + "<span>prüfe, ob es die Position schon gibt</span></div><div>" + icon("layers", "sm") + "<span>und lege sie als Position an – du bestätigst vorher</span></div></div>" +
+      '<div class="buy-pick"><button class="btn btn-primary" type="button" data-act="buy-pick">' + icon("image", "sm") + "Bilder auswählen</button>" +
+      (canPaste ? '<button class="btn" type="button" data-act="buy-paste">' + icon("copy", "sm") + "Kopiertes Bild einfügen</button>" : "") + "</div>" +
+      '<p class="faint" style="margin:0;font-size:12.5px">' + icon("lock", "sm") + " Die Texterkennung läuft auf deinem Gerät – das Bild verlässt es nicht. Mehrere Bilder auf einmal gehen auch.</p>",
+    onClose: () => document.removeEventListener("paste", onPaste),
+  });
+}
+function pickBuyImages() { const i = $("#scan-buy"); if (!i) return; i.value = ""; i.click(); }
+async function pasteBuyImage() {
+  try {
+    const items = await navigator.clipboard.read();
+    const files = [];
+    for (const it of items) {
+      const type = it.types.find((t) => /^image\//.test(t));
+      if (type) { const b = await it.getType(type); files.push(new File([b], "eingefuegt." + (type.split("/")[1] || "png"), { type })); }
+    }
+    if (!files.length) { toast("In der Zwischenablage ist kein Bild. Kopier zuerst das Bild (lange drücken → Kopieren).", { err: true }); return; }
+    scanBuys(files);
+  } catch (e) {
+    toast("Einfügen ging nicht – wähl das Bild lieber über „Bilder auswählen“.", { err: true });
+    console.warn(e);
+  }
+}
+const buyKey = (b) => (b.dateGuessed ? "?" : b.date) + "|" + Math.round(b.qty * 1e8) + "|" + Math.round((b.paid || 0) * 100) + "|" + b.quote;
+const sameQty = (a, b) => Math.abs(a - b) <= Math.max(2e-8, b * 0.005);
+/** Gibt es diesen Kauf schon? exact = schon aus einem Bild übernommen, pos = gleiche Position, tx = Buchung ohne Position (nur zuordnen). */
+function buyDup(b, accId, usedTx) {
+  for (const p of S.data.positions.values()) {
+    if (p.importKey !== b.key) continue;
+    const v = posValues(p);
+    if (v) return { kind: "exact", accId: v.accountId, p: Object.assign({ id: p.id }, v) };
+  }
+  for (const a of btcAccounts()) {
+    const ap = accountPositions(a.id);
+    if (!ap) continue;
+    for (const p of ap.list) {
+      if (!sameQty(p.qty, b.qty)) continue;
+      const paidQ = b.paid != null ? convert(p.paid, p.quote, b.quote) : null;
+      const samePaid = paidQ != null && Math.abs(paidQ - b.paid) <= Math.max(0.5, b.paid * 0.02);
+      if (Math.abs(daysBetween(p.date, b.date)) <= 3 || samePaid) return { kind: "pos", accId: a.id, p };
+    }
+  }
+  if (accId) {
+    for (const t of S.data.tx.values()) {
+      if (usedTx && usedTx.has(t.id)) continue;
+      if (t.posId && S.data.positions.has(t.posId)) continue;
+      let q = null;
+      if (t.kind === "transfer" && t.toAccountId === accId) q = Math.abs(t.toAmount);
+      else if ((t.kind === "adjust" || t.kind === "income") && t.accountId === accId && t.amount > 0) q = Math.abs(t.amount);
+      if (q != null && sameQty(q, b.qty) && Math.abs(daysBetween(t.date, b.date)) <= 3) return { kind: "tx", t };
+    }
+  }
+  return null;
+}
+function buyDupNote(i, d, checked) {
+  if (d.kind === "tx") return '<span class="scan-dupx">' + icon("swap", "sm") + "Buchung vom " + fmtDate(d.t.date, true) + " gefunden – wird nur als Position zugeordnet, Kontostand bleibt</span>";
+  const p = d.p;
+  const where = d.accId ? " in „" + esc((S.data.accounts.get(d.accId) || {}).name || "") + "“" : "";
+  const what = d.kind === "exact" ? "Schon übernommen" : "Gleiche Position schon da";
+  return '<span class="scan-dupq">' + icon("alert", "sm") + "<span>" + what + where + ": " + (p.n ? "Position " + p.n + " · " : "") + fmtDate(p.date, true) + " · " + fmtAmt(p.qty, "BTC") + " zu " + fmtPx(p.paid / p.qty, p.quote) + "</span></span>" +
+    '<span class="seg scan-dupa" role="group" aria-label="Doppelt oder neu?"><button type="button" data-dupans="dup" data-i="' + i + '" aria-pressed="' + !checked + '">Doppelt</button>' +
+    '<button type="button" data-dupans="ok" data-i="' + i + '" aria-pressed="' + checked + '">Neuer Kauf</button></span>';
+}
+function openBuyReview(r) {
+  const accs = btcAccounts();
+  const app = S.data.meta.get("app") || {};
+  // Konto: woher geöffnet › Name im Bild (z. B. „NanoS“) › zuletzt benutzt › erstes
+  const txt = String(r.text || "").toLowerCase();
+  const byName = accs.find((a) => String(a.name).toLowerCase().split(/[^a-z0-9äöüß]+/).some((w) => w.length >= 4 && w !== "bitcoin" && txt.includes(w)));
+  let accId = BUY_ACC || (byName ? byName.id : app.buyScanAcc && accs.some((a) => a.id === app.buyScanAcc) ? app.buyScanAcc : accs[0].id);
+  const buys = r.buys.map((b) => Object.assign({}, b, { key: buyKey(b) }));
+  const quotes = coinQuotes("BTC");
+  const payAccs = accountsList(false).filter((x) => quotes.includes(x.currency));
+  const pay0 = app.lastPosPay && payAccs.some((x) => x.id === app.lastPosPay) ? app.lastPosPay : "";
+  let dups = [];
+  const calcDups = () => {
+    const used = new Set();
+    dups = buys.map((b) => {
+      const d = buyDup(b, accId, used);
+      if (d && d.kind === "tx") {
+        used.add(d.t.id);
+        // Betrag fehlt im Bild, steht aber in der gefundenen Umbuchung
+        const from = d.t.kind === "transfer" ? S.data.accounts.get(d.t.accountId) : null;
+        if (b.paid == null && from && quotes.includes(from.currency)) { b.paid = Math.abs(d.t.amount); b.quote = from.currency; b.fromTx = true; }
+      }
+      return d;
+    });
+  };
+  calcDups();
+  const qFmt = (v) => fmtNum(v, 0, 8).replace(/\./g, "");
+  const rowHtml = (b, i) => {
+    const d = dups[i];
+    const on = (!d || d.kind === "tx") && b.paid != null || (!d && !b.received && b.paid == null);
+    return '<div class="scan-row buy-row' + (d && d.kind !== "tx" ? " dup ask" : "") + (on ? "" : " off") + '" data-i="' + i + '">' +
+      '<input type="checkbox" class="scan-ck" id="by-ck-' + i + '"' + (on ? " checked" : "") + ' aria-label="Übernehmen">' +
+      (b.crop ? '<img class="buy-crop" src="' + b.crop + '" alt="Ausschnitt aus deinem Bild">' : "") +
+      '<label class="buy-f scan-m"><input class="scan-in" id="by-q-' + i + '" inputmode="decimal" value="' + esc(qFmt(b.qty)) + '" aria-label="Menge BTC"><span>BTC</span></label>' +
+      '<label class="buy-f scan-a"><input class="scan-in" id="by-p-' + i + '" inputmode="decimal" value="' + (b.paid != null ? esc(fmtNum(b.paid, 2, 2)) : "") + '" placeholder="Betrag" aria-label="Bezahlt">' +
+      (quotes.length > 1 ? '<button type="button" class="buy-q" data-qi="' + i + '" title="Währung wechseln">' + quoteUnit(b.quote) + "</button>" : "<span>" + quoteUnit(b.quote) + "</span>") + "</label>" +
+      '<input class="scan-in scan-d" type="date" id="by-d-' + i + '" value="' + esc(b.date) + '" aria-label="Kaufdatum">' +
+      '<span class="scan-c buy-px" id="by-x-' + i + '"></span>' +
+      '<div class="scan-note" id="by-n-' + i + '"></div></div>';
+  };
+  const body =
+    '<p class="muted" style="margin:0;font-size:13.5px">' + (r.platform ? "<b>" + esc(r.platform) + "</b> erkannt · " : "") + buys.length + (buys.length === 1 ? " Kauf" : " Käufe") +
+    (r.skipped ? " · " + r.skipped + (r.skipped === 1 ? " Verkauf/Auszahlung" : " Verkäufe/Auszahlungen") + " übersprungen" : "") + ". Prüf kurz Menge, Betrag und Datum.</p>" +
+    (accs.length > 1 ? fieldHtml("Bitcoin-Konto", '<select class="select" id="by-acc">' + accs.map((a) => '<option value="' + esc(a.id) + '"' + (a.id === accId ? " selected" : "") + ">" + esc(a.name) + "</option>").join("") + "</select>") : '<input type="hidden" id="by-acc" value="' + esc(accId) + '">') +
+    '<div class="field"><span class="lbl">Neue Käufe</span>' + segHtml("by-mode", [["buy", "BTC dazubuchen"], ["have", "Schon im Kontostand"]], "buy") + '<span class="hint" id="by-mode-hint"></span></div>' +
+    '<div id="by-pay-wrap">' + fieldHtml("Bezahlt von", '<select class="select" id="by-pay"><option value="">Nicht aus Kassensturz</option>' + payAccs.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === pay0 ? " selected" : "") + ">" + esc(x.name) + " · " + x.currency + "</option>").join("") + "</select>") + "</div>" +
+    '<div class="sec-title">Käufe</div><div class="scan-list">' + buys.map(rowHtml).join("") + "</div>";
+  let modeTouched = false;
+  openModal({
+    title: "BTC-Käufe übernehmen",
+    wide: true,
+    body,
+    foot: '<button class="btn" type="button" data-act="close-modal">Abbrechen</button><button class="btn btn-primary" type="submit" id="by-save">Übernehmen</button>',
+    onMount: (f) => {
+      let lastAcc = accId;
+      const upd = (e) => {
+        accId = val(f, "by-acc");
+        if (accId !== lastAcc) {
+          lastAcc = accId; calcDups();
+          buys.forEach((b, i) => {
+            const d = dups[i];
+            f.querySelector("#by-ck-" + i).checked = (!d || d.kind === "tx") && b.paid != null || (!d && !b.received && b.paid == null);
+            if (b.fromTx && !val(f, "by-p-" + i)) f.querySelector("#by-p-" + i).value = fmtNum(b.paid, 2, 2);
+          });
+        }
+        const ap = accountPositions(accId);
+        const free = ap ? ap.free : 0;
+        // Wie viel kommt neu dazu (ohne Doppelte und ohne Käufe, die schon als Buchung da sind)?
+        let need = 0;
+        buys.forEach((b, i) => { if (f.querySelector("#by-ck-" + i).checked && !(dups[i] && dups[i].kind === "tx")) need += parseNum(val(f, "by-q-" + i), "BTC") || 0; });
+        if (!modeTouched) {
+          const m = need > 0 && free >= need - 1e-8 ? "have" : "buy";
+          for (const x of $$('[data-seg="by-mode"] [data-seg-val]', f)) x.setAttribute("aria-pressed", String(x.dataset.segVal === m));
+          f.querySelector("#seg-by-mode").value = m;
+        }
+        const mode = val(f, "seg-by-mode");
+        f.querySelector("#by-pay-wrap").hidden = mode !== "buy";
+        f.querySelector("#by-mode-hint").textContent = mode === "buy"
+          ? "Erhöht den Kontostand um die gekauften BTC" + (val(f, "by-pay") ? " und bucht den Betrag vom Zahlkonto ab." : ".")
+          : "Die BTC sind schon im Kontostand (z. B. per Kontostand aktualisieren) – es wird nur die Position angelegt. Ohne Position gerade: " + fmtAmt(free, "BTC") + ".";
+        let n = 0;
+        buys.forEach((b, i) => {
+          const row = f.querySelector('.buy-row[data-i="' + i + '"]');
+          const ck = f.querySelector("#by-ck-" + i);
+          if (ck.checked) n++;
+          row.classList.toggle("off", !ck.checked);
+          row.classList.toggle("dup", !!dups[i] && dups[i].kind !== "tx");
+          row.classList.toggle("ask", !!dups[i] && dups[i].kind !== "tx");
+          const note = f.querySelector("#by-n-" + i);
+          const html = dups[i] ? buyDupNote(i, dups[i], ck.checked)
+            : b.received && b.paid == null ? '<span class="scan-dupx">' + icon("info", "sm") + "Empfangen – im Bild steht kein Kaufpreis. Trag den Betrag ein, wenn es ein Kauf war.</span>"
+            : b.dateGuessed ? '<span class="scan-dupx">' + icon("info", "sm") + "Kein Datum erkannt – bitte prüfen</span>" : b.time ? esc(b.time) + " Uhr" : "";
+          if (note.innerHTML !== html) note.innerHTML = html;
+          const q = parseNum(val(f, "by-q-" + i), "BTC"), p = parseNum(val(f, "by-p-" + i), b.quote);
+          const price = q > 0 && p > 0 ? p / q : null;
+          const now = convert(1, "BTC", b.quote);
+          const dv = price ? buyPriceDev(price, b.quote, val(f, "by-d-" + i) || b.date) : null;
+          const odd = dv && Math.abs(dv.dev) > dv.limit;
+          row.classList.toggle("odd", !!odd);
+          f.querySelector("#by-x-" + i).innerHTML = price
+            ? (odd ? '<span class="warn-t">' + icon("alert", "sm") + "Kurs damals ca. " + fmtPx(dv.market, b.quote) + " – Zahlen prüfen</span>" : "zu " + fmtPx(price, b.quote) + (now ? ' · <b class="' + plClass(now / price - 1) + '">' + fmtPct((now / price - 1) * 100, { sign: true }) + "</b>" : ""))
+            : '<span class="neg">Betrag fehlt</span>';
+        });
+        const sb = f.querySelector("#by-save");
+        sb.textContent = n ? n + (n === 1 ? " Position übernehmen" : " Positionen übernehmen") : "Übernehmen";
+        sb.disabled = !n;
+      };
+      f.addEventListener("change", upd);
+      f.addEventListener("input", (e) => { if (/^by-[qp]-/.test(e.target.id || "")) upd(e); });
+      f.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-dupans]");
+        if (b) { f.querySelector("#by-ck-" + b.dataset.i).checked = b.dataset.dupans === "ok"; upd(); return; }
+        const qb = e.target.closest("[data-qi]");
+        if (qb) {
+          e.preventDefault();
+          const x = buys[+qb.dataset.qi];
+          x.quote = quotes[(quotes.indexOf(x.quote) + 1) % quotes.length];
+          qb.textContent = quoteUnit(x.quote);
+          upd();
+          return;
+        }
+      });
+      bindSegs(f, (name) => { if (name === "by-mode") modeTouched = true; upd(); });
+      upd();
+    },
+    onSubmit: (f) => guarded(f.querySelector("#by-save"), async () => {
+      const mode = val(f, "seg-by-mode");
+      const payId = mode === "buy" ? val(f, "by-pay") : "";
+      const pay = payId ? S.data.accounts.get(payId) : null;
+      const ops = [];
+      let n = 0, haveQty = 0;
+      for (let i = 0; i < buys.length; i++) {
+        if (!f.querySelector("#by-ck-" + i).checked) continue;
+        const b = buys[i];
+        const qty = parseNum(val(f, "by-q-" + i), "BTC");
+        const paidIn = parseNum(val(f, "by-p-" + i), b.quote);
+        if (!(qty > 0)) { toast("Bei Kauf " + (i + 1) + " fehlt die Menge.", { err: true }); f.querySelector("#by-q-" + i).focus(); return; }
+        if (!(paidIn > 0)) { toast("Bei Kauf " + (i + 1) + " fehlt der Betrag.", { err: true }); f.querySelector("#by-p-" + i).focus(); return; }
+        const date = validISO(val(f, "by-d-" + i)) ? val(f, "by-d-" + i) : b.date;
+        const d = dups[i];
+        const link = d && d.kind === "tx" ? d.t.id : null;
+        const m = link ? "have" : mode;
+        // Betrag in die Währung des Zahlkontos umrechnen (Tageskurs des Kaufs)
+        const paid = m === "buy" && pay && pay.currency !== b.quote ? convertAt(paidIn, b.quote, pay.currency, date) : paidIn;
+        if (paid == null) { toast("Für die Umrechnung fehlt ein Kurs.", { err: true }); return; }
+        if (m === "have" && !link) haveQty += qty;
+        const note = (r.platform ? r.platform + "-Kauf" : "BTC-Kauf") + (b.time ? " " + b.time : "");
+        ops.push(...positionOps({ pid: newId("pos"), accId, c: "BTC", mode: m, payId: m === "buy" ? payId : "", qty, paid, quote: b.quote, date, time: b.time, note, linkTx: link, extra: { importKey: b.key, source: "image", time: b.time || undefined } }));
+        n++;
+      }
+      if (haveQty > 0) {
+        const ap = accountPositions(accId);
+        if (haveQty > (ap ? ap.free : 0) + 1e-8) { toast("Auf dem Konto sind nur " + fmtAmt(ap ? ap.free : 0, "BTC") + " ohne Position. Wähl „BTC dazubuchen“, wenn die Käufe noch nicht im Kontostand sind.", { err: true }); return; }
+      }
+      const usedQ = buys.filter((b, i) => f.querySelector("#by-ck-" + i).checked).map((b) => b.quote);
+      ops.push(["meta", "app", "update", { buyScanAcc: accId, lastPosPay: mode === "buy" ? payId : app.lastPosPay || "", lastBuyQuote: usedQ[0] || app.lastBuyQuote || "USDT" }]);
+      await dbBatch(ops);
+      toast(n === 1 ? "Position übernommen" : n + " Positionen übernommen");
+      openAccountDetail(accId);
+    }),
+  });
 }
 
 /* ===== scanparse.js ===== */
@@ -2879,6 +3174,168 @@ const SCANPARSE = (() => {
     return res;
   }
 
+  /* ---------- BTC-Käufe (Kaufbestätigung, Sparplan-Liste) ---------- */
+  // Menge: „0,00118 BTC“, „+0.00052 BTC“, „₿ 0,0012“, „118.000 sats“
+  const NUM = "(\\d{1,3}(?:[.,' ]\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)?)";
+  const COIN_RE = new RegExp("([+\\-−–]\\s?)?(?:₿\\s?)?" + NUM + "\\s?(btc|xbt|sats?|satoshis?|₿)(?![a-zäöü])(?!\\s?=)", "gi");
+  const COIN_PRE_RE = new RegExp("([+\\-−–]\\s?)?₿\\s?" + NUM + "(?!\\s?(?:btc|xbt|sats?))", "gi");
+  const RECEIVED = /\b(empfangen|received|eingang|eingegangen|deposit|einzahlung)\b/i;
+  const BUY_PRICE = /(preis|kurs|price|rate|zum kurs|ausführungskurs|ausfuehrungskurs|pro\s?(?:btc|₿|bitcoin)|per\s?(?:btc|₿|bitcoin)|1\s?(?:btc|₿)\s?=|@)/i;
+  const BUY_FEE = /(gebühr|gebuehr|fee|provision|spread|transaktionskosten|ordergebühr|netzwerk)/i;
+  const BUY_TOTAL = /(gesamt|total|summe|bezahlt|gezahlt|ausgegeben|spent|you paid|du zahlst|du hast .*gezahlt|insgesamt|kaufbetrag|investiert|invested|abgebucht|belastet|sparrate|sparbetrag)/i;
+  const BUY_TOTAL_WEAK = /(betrag|amount|kosten|wert|value)/i;
+  const SELL_WORDS = /\b(verkauf|verkauft|verkaufen|sold|sell|auszahlung|withdrawal|withdraw|gesendet|sent|versendet)\b/i;
+  const BUY_WORDS = /\b(kauf|kaufen|gekauft|kauforder|bought|buy|purchase|sparplan|recurring|dauerauftrag|dca)\b/i;
+  function coinNum(str, unit) {
+    let t = String(str).replace(/[\s']/g, "");
+    if (/^sat/i.test(unit)) return parseInt(t.replace(/[.,]/g, ""), 10) / 1e8;
+    const dot = t.lastIndexOf("."), com = t.lastIndexOf(",");
+    if (dot >= 0 && com >= 0) { const dec = Math.max(dot, com); t = t.slice(0, dec).replace(/[.,]/g, "") + "." + t.slice(dec + 1); }
+    else if ((t.match(/[.,]/g) || []).length > 1) t = t.replace(/[.,]/g, "");
+    else t = t.replace(",", ".");
+    return parseFloat(t);
+  }
+  /** OCR-Fehler in Zahlen glätten: „0, 0104231“ → „0,0104231“, „0.,01“ → „0,01“, O/l in Ziffern. */
+  function normNums(s) {
+    return String(s)
+      .replace(/(\d)\s*([.,])\s*([.,])\s*(\d)/g, "$1$3$4")
+      .replace(/(\d)([.,])\s+(\d)/g, "$1$2$3")
+      .replace(/([+\-−–])\s?[A-Za-z]([.,]\d{4,}\s?(?:BTC|btc))/g, "$10$2")
+      .replace(/([+\-−–]?)\b([0-9OoIl]+[.,][0-9OoIl]+)(\s?)(BTC|btc|USDT|EUR|€)/g, (m, sg, num, sp, u) => sg + num.replace(/[Oo]/g, "0").replace(/[Il]/g, "1") + sp + u)
+      .replace(/([+\-−–]?)\b(\d[0-9Oo]*)(\s?)(USDT|EUR|€)/g, (m, sg, num, sp, u) => sg + num.replace(/[Oo]/g, "0") + sp + u);
+  }
+  function coinsIn(s) {
+    s = normNums(s);
+    const out = [];
+    const push = (m, unit, i) => {
+      const v = coinNum(m[2], unit);
+      if (isFinite(v) && v > 0 && v < 1000) out.push({ value: Math.round(v * 1e8) / 1e8, neg: !!(m[1] && m[1].trim() !== "+"), plus: !!(m[1] && m[1].trim() === "+"), index: i });
+    };
+    let m;
+    COIN_RE.lastIndex = 0;
+    while ((m = COIN_RE.exec(s))) push(m, m[3], m.index);
+    COIN_PRE_RE.lastIndex = 0;
+    while ((m = COIN_PRE_RE.exec(s))) if (!out.some((o) => Math.abs(o.index - m.index) < 3)) push(m, "btc", m.index);
+    return out;
+  }
+  /** Euro/USDT/US-Dollar-Beträge (Dollar zählt wie USDT). */
+  function fiatIn(s) {
+    const t = normNums(s).replace(/\$\s?(\d[\d.,]*)/g, "$1 USDT").replace(/(\d)\s?(?:US\$|USDC?|usd)(?![a-z])/gi, "$1 USDT").replace(/\b(\d+)\s+(\d{2})\s?(€|EUR|USDT)/g, "$1,$2 $3");
+    return findMoney(t).filter((x) => x.cur !== "BTC").map((x) => ({ value: x.value, cur: x.cur, neg: x.sign === "-", plus: x.sign === "+" }));
+  }
+  function detectPlatform(text) {
+    const t = text.toLowerCase();
+    const L = [["exodus", "Exodus"], ["moonpay", "MoonPay"], ["ledger live", "Ledger Live"], ["relai", "Relai"], ["bitpanda", "Bitpanda"], ["coinbase", "Coinbase"], ["binance", "Binance"], ["kraken", "Kraken"], ["revolut", "Revolut"], ["pocket", "Pocket"], ["strike", "Strike"], ["bison", "Bison"], ["trade republic", "Trade Republic"], ["crypto.com", "Crypto.com"], ["bitvavo", "Bitvavo"], ["21bitcoin", "21bitcoin"], ["bitstack", "Bitstack"], ["swan", "Swan"], ["n26", "N26"], ["scalable", "Scalable"], ["bitget", "Bitget"], ["bybit", "Bybit"], ["okx", "OKX"]];
+    for (const [k, v] of L) if (t.includes(k)) return v;
+    return null;
+  }
+  /** Zeilen, die auf gleicher Höhe liegen (Bezeichnung links, Wert rechts), zu einer Reihe zusammenfassen. */
+  function toRows(raw) {
+    const ls = (raw || []).map((l) => { const b = l.bbox || l.b; return { text: String(l.text || "").replace(/\s+/g, " ").trim(), x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, cy: (b.y0 + b.y1) / 2, h: b.y1 - b.y0 }; }).filter((l) => l.text);
+    ls.sort((a, b) => a.cy - b.cy || a.x0 - b.x0);
+    const rows = [];
+    for (const l of ls) {
+      const r = rows[rows.length - 1];
+      if (r && Math.abs(l.cy - r.cy) < Math.min(l.h, r.h) * 0.55) { r.parts.push(l); r.y1 = Math.max(r.y1, l.y1); }
+      else rows.push({ parts: [l], cy: l.cy, y0: l.y0, y1: l.y1, h: l.h });
+    }
+    for (const r of rows) { r.parts.sort((a, b) => a.x0 - b.x0); r.text = r.parts.map((p) => p.text).join("   "); r.h = r.y1 - r.y0; }
+    for (const r of rows) {
+      // Bereich der Beträge in der Reihe (für den Bildausschnitt zum Nachprüfen)
+      const amt = r.parts.filter((p) => /\d/.test(p.text) && /btc|usdt|eur|€|\$|sats/i.test(p.text));
+      const ps = amt.length ? amt : r.parts;
+      r.ax0 = Math.min.apply(null, ps.map((p) => p.x0)); r.ax1 = Math.max.apply(null, ps.map((p) => p.x1 || p.x0 + 50));
+    }
+    return rows;
+  }
+  const plausible = (paid, qty) => qty > 0 && paid > 0 && paid / qty > 4000 && paid / qty < 1.5e6;
+  /** Datum in einer Zeile – ein ausgeschriebenes Datum zählt vor „Heute“ (z. B. „3.12.2026 – Heute“). */
+  function buyDate(text, today) {
+    const d = findDate(String(text).replace(/\b(heute|gestern|vorgestern|today|yesterday|jetzt|now)\b/gi, " "), today);
+    if (d.date) return d;
+    const r = findDate(text, today);
+    return { date: r.date, time: r.time || d.time };
+  }
+  function parseBuys(raw, W, H, opt) {
+    const today = dayOnly(opt && opt.today ? new Date(opt.today) : new Date());
+    const rows = toRows(raw);
+    const all = rows.map((r) => r.text).join("\n");
+    const res = { platform: detectPlatform(all), buys: [], skipped: 0, note: "", text: all.slice(0, 4000) };
+    for (const r of rows) { r.coins = coinsIn(r.text); r.fiats = fiatIn(r.text); r.d = buyDate(r.text, today); }
+    // Gibt es Beträge mit „+“? Dann zählen nur die (Kontostand, Tagesänderung usw. haben kein Vorzeichen).
+    const anyPlus = rows.some((r) => r.coins.some((c) => c.plus));
+    for (const r of rows) r.coins = r.coins.filter((c) => (anyPlus ? c.plus || c.neg : true));
+    const coinRows = rows.filter((r) => r.coins.length);
+    res.unread = rows.filter((r) => !r.coins.length && /\bBTC\b/i.test(r.text) && /\d/.test(r.text) && !/=/.test(r.text)).length;
+    const boxOf = (rs) => ({ x0: Math.min.apply(null, rs.map((r) => r.ax0)), x1: Math.max.apply(null, rs.map((r) => r.ax1)), y0: Math.min.apply(null, rs.map((r) => r.y0)), y1: Math.max.apply(null, rs.map((r) => r.y1)) });
+    const distinct = Array.from(new Set(coinRows.flatMap((r) => r.coins.map((c) => c.value.toFixed(8)))));
+    const sellOnly = SELL_WORDS.test(all) && !BUY_WORDS.test(all.replace(/verkauf\w*/gi, ""));
+    const firstDate = () => { for (const r of rows) if (r.d.date && /\d/.test(r.text)) return r.d; return { date: null, time: null }; };
+    const payOf = (f) => !f.plus; // „+€500“ beim Empfang ist der heutige Wert, kein Kaufpreis
+    if (!distinct.length) return res;
+    if (distinct.length === 1 && coinRows.length === 1) {
+      // Einzelne Kaufbestätigung: Menge, Kurs, Gebühr, Gesamtbetrag
+      if (sellOnly || coinRows[0].coins.every((c) => c.neg)) { res.skipped = 1; res.note = "Verkauf"; return res; }
+      const qty = +distinct[0];
+      let price = null, fee = 0, total = null, weak = null;
+      for (const r of rows) {
+        const fs = r.fiats.filter(payOf);
+        if (!fs.length) continue;
+        const f = fs[fs.length - 1];
+        if (BUY_FEE.test(r.text)) fee += f.value;
+        else if (BUY_PRICE.test(r.text) && f.value > 1000) price = price || f;
+        else if (BUY_TOTAL.test(r.text)) { if (!total || f.value > total.value) total = f; }
+        else if (BUY_TOTAL_WEAK.test(r.text) && !weak) weak = f;
+      }
+      if (!total && weak && plausible(weak.value, qty)) total = weak;
+      if (!total) {
+        // größter Betrag, der als Gesamtpreis für diese Menge passt
+        const cands = rows.flatMap((r) => (BUY_FEE.test(r.text) ? [] : r.fiats.filter(payOf))).filter((f) => plausible(f.value, qty));
+        if (price) total = cands.find((f) => Math.abs(f.value - qty * price.value) / f.value < 0.05) || null;
+        if (!total && cands.length) total = cands.reduce((a, b) => (b.value > a.value ? b : a));
+      }
+      let paid = total ? total.value : price ? qty * price.value + fee : null;
+      const quote = total ? total.cur : price ? price.cur : "EUR";
+      if (paid != null && !plausible(paid, qty)) paid = null;
+      const d = rows.find((r) => /datum|date|zeit|time|ausgeführt|executed|am\s/i.test(r.text) && r.d.date) || null;
+      const dd = d ? d.d : firstDate();
+      res.buys.push({ qty, paid: paid != null ? Math.round(paid * 100) / 100 : null, quote, price: price ? price.value : paid != null ? paid / qty : null, fee: fee || 0, date: dd.date || iso(today), time: dd.time || coinRows[0].d.time, dateGuessed: !dd.date, received: paid == null && RECEIVED.test(all),
+        box: boxOf(rows.filter((r) => r === coinRows[0] || (total && r.fiats.some((f) => f.value === total.value)))), cbox: boxOf([coinRows[0]]) });
+      return res;
+    }
+    // Liste (Swap-Verlauf, Sparplan, „Letzte Aktionen“): jede Reihe mit Menge ist ein Eintrag.
+    // Zum Eintrag gehören die Reihen direkt darüber/darunter (Uhrzeit, Betrag), Tages-Überschriften setzen das Datum.
+    const isHeader = (r) => !r.coins.length && !r.fiats.length && r.d.date && !r.d.time && r.text.replace(/[^A-Za-zÄÖÜäöü]/g, "").length < 14;
+    const coinIdx = rows.map((r, i) => (r.coins.length ? i : -1)).filter((i) => i >= 0);
+    const owner = new Map(); // Reihe ohne Menge → nächstgelegener Eintrag
+    rows.forEach((x, j) => {
+      if (x.coins.length || isHeader(x)) return;
+      let best = -1, bd = Infinity;
+      for (const i of coinIdx) { const dist = Math.abs(rows[i].cy - x.cy); if (dist < bd) { bd = dist; best = i; } }
+      if (best >= 0 && bd < Math.max(rows[best].h, x.h) * 2.6) owner.set(j, best);
+    });
+    let header = { date: null, time: null };
+    rows.forEach((r, i) => {
+      if (isHeader(r)) { header = r.d; return; }
+      if (!r.coins.length) return;
+      const c = r.coins[0];
+      const block = [r].concat(rows.filter((x, j) => owner.get(j) === i));
+      const text = block.map((x) => x.text).join("  ");
+      if (c.neg || (SELL_WORDS.test(text) && !BUY_WORDS.test(text.replace(/verkauf\w*/gi, "")))) { res.skipped++; return; }
+      let f = null, time = null, date = null;
+      // Beim Empfang steht neben der Menge nur der heutige Wert – als Kaufpreis zählt dann nur ein abgebuchter Betrag (mit Minus)
+      const recv = RECEIVED.test(text);
+      for (const x of block) {
+        if (!f) f = x.fiats.find((y) => payOf(y) && (!recv || y.neg) && plausible(y.value, c.value)) || null;
+        if (!time && x.d.time) time = x.d.time;
+        if (!date && x.d.date) date = x.d.date;
+      }
+      date = date || header.date;
+      res.buys.push({ qty: c.value, paid: f ? Math.round(f.value * 100) / 100 : null, quote: f ? f.cur : "EUR", price: f ? f.value / c.value : null, fee: 0, date: date || iso(today), time, dateGuessed: !date, received: !f && (RECEIVED.test(text) || block.some((x) => x.fiats.some((y) => y.plus))), box: boxOf(block.filter((x) => x.coins.length || x.fiats.length)), cbox: boxOf([r]) });
+    });
+    return res;
+  }
+
   /* ---------- Kategorie raten ---------- */
   const CATS = [
     ["Abos & Software", /netflix|spotify|\bmax\b|hbo|disney|apple\.com|icloud|itunes|app store|google (one|play|storage)|youtube|prime video|amazon prime|chatgpt|openai|anthropic|claude|adobe|microsoft|dazn|sky\b|audible|canva|notion|dropbox/i],
@@ -2901,7 +3358,7 @@ const SCANPARSE = (() => {
     return "";
   }
 
-  return { parseScreenshot, parseReceipt, findMoney, findDate, guessCategory, detectBank };
+  return { parseScreenshot, parseReceipt, parseBuys, findMoney, findDate, guessCategory, detectBank };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = SCANPARSE;
 
@@ -3005,6 +3462,85 @@ function prepareImage(img, mode) {
     return g > r + 35 && g > bl + 5 ? "green" : r > g + 50 && r > bl + 50 ? "red" : "plain";
   };
   return { canvas: c, W, H, colorOf };
+}
+/** Für Fotos vom Bildschirm (Moiré, Verlauf, Spiegelung): hochskalieren, Helligkeit, adaptiver Schwellwert (Sauvola).
+    k höher = dünnere Schrift. Ergebnis: schwarzer Text auf Weiß. */
+function prepareBuyImage(img, k, rect, scaleWanted) {
+  const R = rect || { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
+  const scale = scaleWanted || Math.max(0.6, Math.min(2, 3600 / Math.max(R.w, R.h)));
+  const W = Math.round(R.w * scale), H = Math.round(R.h * scale);
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.imageSmoothingQuality = "high";
+  x.drawImage(img, R.x, R.y, R.w, R.h, 0, 0, W, H);
+  const id = x.getImageData(0, 0, W, H);
+  const d = id.data, n = W * H;
+  const L = new Float32Array(n);
+  let sum = 0;
+  for (let i = 0, j = 0; j < n; i += 4, j++) { const v = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114; L[j] = v; sum += v; }
+  if (sum / n < 110) for (let j = 0; j < n; j++) L[j] = 255 - L[j];
+  // Integralbilder für lokalen Mittelwert und Streuung
+  const W1 = W + 1, I1 = new Float64Array(W1 * (H + 1)), I2 = new Float64Array(W1 * (H + 1));
+  for (let y = 0; y < H; y++) {
+    let r1 = 0, r2 = 0;
+    for (let xx = 0; xx < W; xx++) {
+      const v = L[y * W + xx]; r1 += v; r2 += v * v;
+      I1[(y + 1) * W1 + xx + 1] = I1[y * W1 + xx + 1] + r1;
+      I2[(y + 1) * W1 + xx + 1] = I2[y * W1 + xx + 1] + r2;
+    }
+  }
+  const r = Math.max(7, Math.round(20 * Math.max(1, scale)));
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let xx = 0; xx < W; xx++) {
+      const x0 = Math.max(0, xx - r), x1 = Math.min(W, xx + r + 1);
+      const cnt = (y1 - y0) * (x1 - x0);
+      const a = y0 * W1 + x0, b = y0 * W1 + x1, cc = y1 * W1 + x0, dd = y1 * W1 + x1;
+      const m = (I1[dd] - I1[b] - I1[cc] + I1[a]) / cnt;
+      const sd = Math.sqrt(Math.max(0, (I2[dd] - I2[b] - I2[cc] + I2[a]) / cnt - m * m));
+      const v = L[y * W + xx] < m * (1 + k * (sd / 128 - 1)) ? 0 : 255;
+      const i = (y * W + xx) * 4;
+      d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+    }
+  }
+  x.putImageData(id, 0, 0);
+  return { canvas: c, W, H, scale, rect: R };
+}
+/** Spalte mit den Beträgen (aus dem ersten Durchgang) – wird für den zweiten Blick vergrößert gelesen. */
+function amountColumn(img, r, s) {
+  const bs = r.buys.map((b) => b.box).filter(Boolean);
+  if (!bs.length) return null;
+  const x0 = Math.min.apply(null, bs.map((b) => b.x0)) / s, x1 = Math.max.apply(null, bs.map((b) => b.x1)) / s;
+  const y0 = Math.min.apply(null, bs.map((b) => b.y0)) / s, y1 = Math.max.apply(null, bs.map((b) => b.y1)) / s;
+  const rowH = Math.max(12, bs.map((b) => b.y1 - b.y0).sort((a, b) => a - b)[Math.floor(bs.length / 2)] / s);
+  const W0 = img.naturalWidth, H0 = img.naturalHeight;
+  const x = Math.max(0, x0 - (x1 - x0) * 0.35), y = Math.max(0, y0 - rowH * 1.5);
+  return { x, y, w: Math.min(W0 - x, (x1 - x0) * 1.6 + rowH), h: Math.min(H0 - y, y1 - y0 + rowH * 4) };
+}
+/** Kästen aus einem Ausschnitt-Durchgang auf die Koordinaten des ersten Durchgangs umrechnen. */
+function mapBoxes(r, from, to) {
+  const f = (v, o) => (v / from.scale + o) * to.scale;
+  const m = (bx) => (bx ? { x0: f(bx.x0, from.rect.x), x1: f(bx.x1, from.rect.x), y0: f(bx.y0, from.rect.y), y1: f(bx.y1, from.rect.y) } : bx);
+  for (const b of r.buys) { b.box = m(b.box); b.cbox = m(b.cbox); }
+  return r;
+}
+/** Ausschnitt des Originalbilds (Koordinaten im vorbereiteten Bild) als kleines JPEG – zum Nachprüfen der Zahlen. */
+function cropOf(img, box, scale) {
+  const pad = (box.y1 - box.y0) * 0.35;
+  const sx = Math.max(0, (box.x0 - pad) / scale), sy = Math.max(0, (box.y0 - pad) / scale);
+  const sw = Math.min(img.naturalWidth - sx, (box.x1 - box.x0 + 2 * pad) / scale), sh = Math.min(img.naturalHeight - sy, (box.y1 - box.y0 + 2 * pad) / scale);
+  if (!(sw > 4 && sh > 4)) return null;
+  const s = Math.min(1, 520 / sw, 110 / sh) * 2;
+  const c = document.createElement("canvas");
+  c.width = Math.round(sw * s); c.height = Math.round(sh * s);
+  c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.8);
+}
+async function recognizeSparse(canvas) {
+  const w = await ocrWorker();
+  await w.setParameters({ tessedit_pageseg_mode: "11", user_defined_dpi: "300" });
+  try { return await recognize(canvas); } finally { await w.setParameters({ tessedit_pageseg_mode: "6" }); }
 }
 function thumbOf(img, max) {
   const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
@@ -3315,6 +3851,127 @@ function scanPlan(f, txs, balance, fixedSug, previewOnly) {
   if (nfx) parts.push(nfx + " Fixkosten angelegt");
   return { ops, summary: parts.join(" · ") };
 }
+/* ---------- BTC-Käufe aus Bildern (Positionen) ---------- */
+async function scanBuys(files) {
+  files = Array.from(files || []).filter((f) => /^image\//.test(f.type) || /\.(png|jpe?g|heic|webp)$/i.test(f.name));
+  if (!files.length) return;
+  const set = scanProgress(files.length > 1 ? files.length + " Bilder lesen" : "Kauf-Bild lesen");
+  const today = isoDate();
+  const merged = { platform: null, buys: [], skipped: 0, text: "", images: files.length };
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const share = 100 / files.length, base = i * share;
+      const label = files.length > 1 ? "Lese Bild " + (i + 1) + " von " + files.length + " …" : "Lese Bild …";
+      OCR.onProgress = ocrProgressHandler(set, base, share, label);
+      set(base + 2, label);
+      const { img, url } = await loadImageFile(files[i]);
+      // Erster Durchgang; wenn etwas unklar bleibt, ein zweiter mit anderem Schwellwert – die Ergebnisse werden abgeglichen
+      const prepA = prepareBuyImage(img, 0.4);
+      const linesA = await recognizeSparse(prepA.canvas);
+      const rA = SCANPARSE.parseBuys(linesA, prepA.W, prepA.H, { today });
+      if (window.KS_DEBUG) console.log("parseBuys", JSON.stringify({ lines: linesA.map((l) => l.text), r: rA }));
+      let r = rA;
+      if (buyScanUnsure(rA)) {
+        set(base + share * 0.55, files.length > 1 ? "Bild " + (i + 1) + ": zweiter Blick …" : "Zweiter Blick fürs Kleingedruckte …");
+        OCR.onProgress = ocrProgressHandler(set, base + share * 0.5, share * 0.5, label);
+        // Beträge-Spalte vergrößert lesen – oder, wenn gar nichts erkannt wurde, das ganze Bild mit anderem Schwellwert
+        const col = amountColumn(img, rA, prepA.scale);
+        const prepB = col ? prepareBuyImage(img, 0.4, col, Math.min(3, 3600 / Math.max(col.w, col.h))) : prepareBuyImage(img, 0.3);
+        const linesB = await recognizeSparse(prepB.canvas);
+        const rB = mapBoxes(SCANPARSE.parseBuys(linesB, prepB.W, prepB.H, { today }), prepB, prepA);
+        if (window.KS_DEBUG) console.log("parseBuys", JSON.stringify({ lines: linesB.map((l) => l.text), r: rB }));
+        r = combineBuyReads(rA, rB);
+      }
+      for (const b of r.buys) b.crop = b.box ? cropOf(img, b.box, prepA.scale) : null;
+      URL.revokeObjectURL(url);
+      merged.platform = merged.platform || r.platform;
+      merged.skipped += r.skipped;
+      merged.text += "\n" + r.text;
+      for (const b of r.buys) mergeBuy(merged.buys, b);
+    }
+  } catch (e) { scanError(e); return; } finally { OCR.onProgress = null; }
+  closeModal(true);
+  if (!merged.buys.length) {
+    openModal({
+      title: "Kein Kauf erkannt",
+      body: '<p style="margin:0">Auf ' + (files.length > 1 ? "den Bildern" : "dem Bild") + " habe ich keinen BTC-Kauf gefunden" + (merged.skipped ? " (" + merged.skipped + " Verkauf/Auszahlung übersprungen)" : "") + '.</p><p class="muted" style="margin:0">Am besten klappt es, wenn die Menge mit „BTC“ und der bezahlte Betrag (z. B. „-550 USDT“) gut lesbar im Bild sind – gerade und ohne Spiegelung.</p>',
+      foot: '<button class="btn" type="button" data-act="close-modal">Schließen</button>' + (BUY_ACC ? '<button class="btn btn-primary" type="button" data-act="pos-new" data-acc="' + esc(BUY_ACC) + '" data-back="1">Position von Hand</button>' : ""),
+    });
+    return;
+  }
+  // Ohne erkannten Betrag: Währung wie bei den übrigen Käufen, sonst wie beim letzten Mal
+  const qs = merged.buys.filter((b) => b.paid != null).map((b) => b.quote);
+  const app = S.data.meta.get("app") || {};
+  const q0 = qs.length ? qs.sort((a, b) => qs.filter((x) => x === b).length - qs.filter((x) => x === a).length)[0] : app.lastBuyQuote || coinQuotes("BTC")[0];
+  for (const b of merged.buys) if (b.paid == null) b.quote = q0;
+  openBuyReview(merged);
+}
+/** Wie weit weicht ein Kaufpreis vom Marktpreis des Tages ab? limit = ab wann es auffällt
+    (mit gespeichertem Tageskurs enger, sonst nur mit dem heutigen Kurs verglichen). */
+function buyPriceDev(price, quote, date) {
+  if (!(price > 0)) return null;
+  const s = date ? S.data.snaps.get(date) : null;
+  const exact = !!(s && s.rates && s.rates.BTC > 0 && (quote === "EUR" || (s.rates[quote] > 0)));
+  const m = convertAt(1, "BTC", quote, date);
+  if (!(m > 0)) return null;
+  return { dev: price / m - 1, market: m, limit: exact ? 0.2 : date && date !== isoDate() ? 0.45 : 0.25 };
+}
+/** Unsicher, wenn Einträge ohne Betrag dastehen oder Zeilen mit „BTC“ nicht lesbar waren. */
+function buyScanUnsure(r) {
+  if (!r.buys.length) return true;
+  if (r.buys.some((b) => b.paid == null && !b.received)) return true;
+  return (r.unread || 0) > 0;
+}
+/** Zwei Lesungen desselben Bildes zusammenführen: Einträge nach Höhe im Bild zuordnen; bei abweichender Menge
+    gewinnt die, deren Kaufpreis zum Marktpreis des Tages passt. */
+function combineBuyReads(a, b) {
+  const out = Object.assign({}, a, { buys: a.buys.map((x) => Object.assign({}, x)) });
+  out.platform = a.platform || b.platform;
+  out.skipped = Math.max(a.skipped, b.skipped);
+  const cb = (x) => x.cbox || x.box;
+  const tol = (x) => Math.max(12, ((cb(x) && cb(x).y1 - cb(x).y0) || 30) * 0.9);
+  const cy = (x) => (cb(x).y0 + cb(x).y1) / 2;
+  const fit = (x) => {
+    if (!(x.paid > 0) || !(x.qty > 0)) return 0.5;
+    const dev = buyPriceDev(x.paid / x.qty, x.quote, x.date);
+    if (dev == null) return 0.5;
+    return Math.abs(dev.dev) < 0.08 ? 1 : Math.abs(dev.dev) < dev.limit ? 0.7 : 0;
+  };
+  for (const y of b.buys) {
+    const x = out.buys.find((z) => cb(z) && cb(y) && Math.abs(cy(z) - cy(y)) < Math.max(tol(z), tol(y)));
+    if (!x) {
+      const z = Object.assign({}, y);
+      if (z.dateGuessed && z.box) {
+        // Datum vom nächsten Eintrag darüber (gleiche Tagesgruppe)
+        const above = out.buys.filter((q) => q.box && q.box.y0 < z.box.y0 && !q.dateGuessed).sort((p, q) => q.box.y0 - p.box.y0)[0];
+        if (above) { z.date = above.date; z.dateGuessed = false; }
+      }
+      out.buys.push(z);
+      continue;
+    }
+    if (x.paid == null && y.paid != null && fit(Object.assign({}, x, { paid: y.paid, quote: y.quote })) > 0) { x.paid = y.paid; x.quote = y.quote; x.received = false; }
+    if (Math.round(x.qty * 1e8) !== Math.round(y.qty * 1e8) && fit(Object.assign({}, x, { qty: y.qty })) > fit(x)) x.qty = y.qty;
+    if (x.dateGuessed && !y.dateGuessed) { x.date = y.date; x.dateGuessed = false; }
+    if (!x.time && y.time) x.time = y.time;
+    if (x.paid == null && y.received) x.received = true;
+    x.price = x.paid != null ? x.paid / x.qty : x.price;
+  }
+  out.buys.sort((p, q) => ((p.box && p.box.y0) || 0) - ((q.box && q.box.y0) || 0));
+  return out;
+}
+/** Derselbe Kauf auf mehreren Bildern (z. B. Swap-Verlauf und „Empfangen“ in der Wallet) nur einmal. */
+function mergeBuy(list, b) {
+  const sats = Math.round(b.qty * 1e8);
+  const same = list.find((x) => Math.round(x.qty * 1e8) === sats &&
+    (x.paid == null || b.paid == null || Math.abs(x.paid - b.paid) < 0.01) &&
+    (x.dateGuessed || b.dateGuessed || Math.abs(daysBetween(x.date, b.date)) <= 1));
+  if (!same) { list.push(Object.assign({}, b)); return; }
+  if (same.paid == null && b.paid != null) { same.paid = b.paid; same.quote = b.quote; same.price = b.price; same.received = false; }
+  if (b.paid != null && b.crop && (!same.crop || same.received)) same.crop = b.crop;
+  if (same.dateGuessed && !b.dateGuessed) { same.date = b.date; same.time = b.time; same.dateGuessed = false; }
+  if (!same.time && b.time) same.time = b.time;
+}
+
 /* ---------- Kassenzettel ---------- */
 async function scanReceipt(file) {
   if (!file) return;
@@ -3844,7 +4501,7 @@ VIEWS.konten = function () {
     const g = d.byCur[c];
     h += '<section class="panel c12"><div class="group-h" style="padding:0 0 4px"><span class="gt"><span class="sw" style="background:' + CUR[c].color + '"></span>' + CUR[c].name + " · " + c + "</span>" +
       '<span class="gv"><b>' + fmtAmt(g.native, c) + "</b>" + (c !== "EUR" ? " · " + (g.eur == null ? "Kurs fehlt" : "≈ " + fmtEUR(g.eur)) : "") + "</span></div>" +
-      (COINS.includes(c) ? coinLineHtml(c) : "") +
+      (COINS.includes(c) ? coinLineHtml(c) : "") + (c === "BTC" ? buyScanLineHtml() : "") +
       '<div class="rows">' + list.map(accRowFull).join("") + "</div></section>";
   }
   h += "</div>";
@@ -5577,6 +6234,9 @@ const ACTIONS = {
   "pos-edit": (el) => openPositionForm({ id: el.dataset.id, back: true }),
   "pos-delete": (el) => guarded(null, () => posDelete(el.dataset.id)),
   "pos-coin": (el) => openCoinPositions(el.dataset.cur),
+  "buy-scan": (el) => openBuyScanSheet(el.dataset.acc),
+  "buy-pick": () => pickBuyImages(),
+  "buy-paste": () => pasteBuyImage(),
   "dup-review": () => openDupReview(),
   "dup-del": (el) => guarded(null, () => dupDelete(el.dataset.id)),
   "dup-ok": (el) => guarded(null, () => dupConfirm(el.dataset.key)),
@@ -5651,10 +6311,10 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   const t = e.target;
-  if (t.id === "scan-shot" || t.id === "scan-receipt") {
+  if (t.id === "scan-shot" || t.id === "scan-receipt" || t.id === "scan-buy") {
     const files = Array.from(t.files || []);
     t.value = ""; // dasselbe Bild nochmal wählen können
-    if (files.length) { if (t.id === "scan-shot") scanScreenshots(files); else scanReceipt(files[0]); }
+    if (files.length) { if (t.id === "scan-shot") scanScreenshots(files); else if (t.id === "scan-buy") scanBuys(files); else scanReceipt(files[0]); }
     return;
   }
   if (t.id === "st-import" || t.id === "wl-import") {

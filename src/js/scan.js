@@ -98,6 +98,85 @@ function prepareImage(img, mode) {
   };
   return { canvas: c, W, H, colorOf };
 }
+/** Für Fotos vom Bildschirm (Moiré, Verlauf, Spiegelung): hochskalieren, Helligkeit, adaptiver Schwellwert (Sauvola).
+    k höher = dünnere Schrift. Ergebnis: schwarzer Text auf Weiß. */
+function prepareBuyImage(img, k, rect, scaleWanted) {
+  const R = rect || { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
+  const scale = scaleWanted || Math.max(0.6, Math.min(2, 3600 / Math.max(R.w, R.h)));
+  const W = Math.round(R.w * scale), H = Math.round(R.h * scale);
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.imageSmoothingQuality = "high";
+  x.drawImage(img, R.x, R.y, R.w, R.h, 0, 0, W, H);
+  const id = x.getImageData(0, 0, W, H);
+  const d = id.data, n = W * H;
+  const L = new Float32Array(n);
+  let sum = 0;
+  for (let i = 0, j = 0; j < n; i += 4, j++) { const v = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114; L[j] = v; sum += v; }
+  if (sum / n < 110) for (let j = 0; j < n; j++) L[j] = 255 - L[j];
+  // Integralbilder für lokalen Mittelwert und Streuung
+  const W1 = W + 1, I1 = new Float64Array(W1 * (H + 1)), I2 = new Float64Array(W1 * (H + 1));
+  for (let y = 0; y < H; y++) {
+    let r1 = 0, r2 = 0;
+    for (let xx = 0; xx < W; xx++) {
+      const v = L[y * W + xx]; r1 += v; r2 += v * v;
+      I1[(y + 1) * W1 + xx + 1] = I1[y * W1 + xx + 1] + r1;
+      I2[(y + 1) * W1 + xx + 1] = I2[y * W1 + xx + 1] + r2;
+    }
+  }
+  const r = Math.max(7, Math.round(20 * Math.max(1, scale)));
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let xx = 0; xx < W; xx++) {
+      const x0 = Math.max(0, xx - r), x1 = Math.min(W, xx + r + 1);
+      const cnt = (y1 - y0) * (x1 - x0);
+      const a = y0 * W1 + x0, b = y0 * W1 + x1, cc = y1 * W1 + x0, dd = y1 * W1 + x1;
+      const m = (I1[dd] - I1[b] - I1[cc] + I1[a]) / cnt;
+      const sd = Math.sqrt(Math.max(0, (I2[dd] - I2[b] - I2[cc] + I2[a]) / cnt - m * m));
+      const v = L[y * W + xx] < m * (1 + k * (sd / 128 - 1)) ? 0 : 255;
+      const i = (y * W + xx) * 4;
+      d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+    }
+  }
+  x.putImageData(id, 0, 0);
+  return { canvas: c, W, H, scale, rect: R };
+}
+/** Spalte mit den Beträgen (aus dem ersten Durchgang) – wird für den zweiten Blick vergrößert gelesen. */
+function amountColumn(img, r, s) {
+  const bs = r.buys.map((b) => b.box).filter(Boolean);
+  if (!bs.length) return null;
+  const x0 = Math.min.apply(null, bs.map((b) => b.x0)) / s, x1 = Math.max.apply(null, bs.map((b) => b.x1)) / s;
+  const y0 = Math.min.apply(null, bs.map((b) => b.y0)) / s, y1 = Math.max.apply(null, bs.map((b) => b.y1)) / s;
+  const rowH = Math.max(12, bs.map((b) => b.y1 - b.y0).sort((a, b) => a - b)[Math.floor(bs.length / 2)] / s);
+  const W0 = img.naturalWidth, H0 = img.naturalHeight;
+  const x = Math.max(0, x0 - (x1 - x0) * 0.35), y = Math.max(0, y0 - rowH * 1.5);
+  return { x, y, w: Math.min(W0 - x, (x1 - x0) * 1.6 + rowH), h: Math.min(H0 - y, y1 - y0 + rowH * 4) };
+}
+/** Kästen aus einem Ausschnitt-Durchgang auf die Koordinaten des ersten Durchgangs umrechnen. */
+function mapBoxes(r, from, to) {
+  const f = (v, o) => (v / from.scale + o) * to.scale;
+  const m = (bx) => (bx ? { x0: f(bx.x0, from.rect.x), x1: f(bx.x1, from.rect.x), y0: f(bx.y0, from.rect.y), y1: f(bx.y1, from.rect.y) } : bx);
+  for (const b of r.buys) { b.box = m(b.box); b.cbox = m(b.cbox); }
+  return r;
+}
+/** Ausschnitt des Originalbilds (Koordinaten im vorbereiteten Bild) als kleines JPEG – zum Nachprüfen der Zahlen. */
+function cropOf(img, box, scale) {
+  const pad = (box.y1 - box.y0) * 0.35;
+  const sx = Math.max(0, (box.x0 - pad) / scale), sy = Math.max(0, (box.y0 - pad) / scale);
+  const sw = Math.min(img.naturalWidth - sx, (box.x1 - box.x0 + 2 * pad) / scale), sh = Math.min(img.naturalHeight - sy, (box.y1 - box.y0 + 2 * pad) / scale);
+  if (!(sw > 4 && sh > 4)) return null;
+  const s = Math.min(1, 520 / sw, 110 / sh) * 2;
+  const c = document.createElement("canvas");
+  c.width = Math.round(sw * s); c.height = Math.round(sh * s);
+  c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.8);
+}
+async function recognizeSparse(canvas) {
+  const w = await ocrWorker();
+  await w.setParameters({ tessedit_pageseg_mode: "11", user_defined_dpi: "300" });
+  try { return await recognize(canvas); } finally { await w.setParameters({ tessedit_pageseg_mode: "6" }); }
+}
 function thumbOf(img, max) {
   const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
   const c = document.createElement("canvas");
@@ -407,6 +486,127 @@ function scanPlan(f, txs, balance, fixedSug, previewOnly) {
   if (nfx) parts.push(nfx + " Fixkosten angelegt");
   return { ops, summary: parts.join(" · ") };
 }
+/* ---------- BTC-Käufe aus Bildern (Positionen) ---------- */
+async function scanBuys(files) {
+  files = Array.from(files || []).filter((f) => /^image\//.test(f.type) || /\.(png|jpe?g|heic|webp)$/i.test(f.name));
+  if (!files.length) return;
+  const set = scanProgress(files.length > 1 ? files.length + " Bilder lesen" : "Kauf-Bild lesen");
+  const today = isoDate();
+  const merged = { platform: null, buys: [], skipped: 0, text: "", images: files.length };
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const share = 100 / files.length, base = i * share;
+      const label = files.length > 1 ? "Lese Bild " + (i + 1) + " von " + files.length + " …" : "Lese Bild …";
+      OCR.onProgress = ocrProgressHandler(set, base, share, label);
+      set(base + 2, label);
+      const { img, url } = await loadImageFile(files[i]);
+      // Erster Durchgang; wenn etwas unklar bleibt, ein zweiter mit anderem Schwellwert – die Ergebnisse werden abgeglichen
+      const prepA = prepareBuyImage(img, 0.4);
+      const linesA = await recognizeSparse(prepA.canvas);
+      const rA = SCANPARSE.parseBuys(linesA, prepA.W, prepA.H, { today });
+      if (window.KS_DEBUG) console.log("parseBuys", JSON.stringify({ lines: linesA.map((l) => l.text), r: rA }));
+      let r = rA;
+      if (buyScanUnsure(rA)) {
+        set(base + share * 0.55, files.length > 1 ? "Bild " + (i + 1) + ": zweiter Blick …" : "Zweiter Blick fürs Kleingedruckte …");
+        OCR.onProgress = ocrProgressHandler(set, base + share * 0.5, share * 0.5, label);
+        // Beträge-Spalte vergrößert lesen – oder, wenn gar nichts erkannt wurde, das ganze Bild mit anderem Schwellwert
+        const col = amountColumn(img, rA, prepA.scale);
+        const prepB = col ? prepareBuyImage(img, 0.4, col, Math.min(3, 3600 / Math.max(col.w, col.h))) : prepareBuyImage(img, 0.3);
+        const linesB = await recognizeSparse(prepB.canvas);
+        const rB = mapBoxes(SCANPARSE.parseBuys(linesB, prepB.W, prepB.H, { today }), prepB, prepA);
+        if (window.KS_DEBUG) console.log("parseBuys", JSON.stringify({ lines: linesB.map((l) => l.text), r: rB }));
+        r = combineBuyReads(rA, rB);
+      }
+      for (const b of r.buys) b.crop = b.box ? cropOf(img, b.box, prepA.scale) : null;
+      URL.revokeObjectURL(url);
+      merged.platform = merged.platform || r.platform;
+      merged.skipped += r.skipped;
+      merged.text += "\n" + r.text;
+      for (const b of r.buys) mergeBuy(merged.buys, b);
+    }
+  } catch (e) { scanError(e); return; } finally { OCR.onProgress = null; }
+  closeModal(true);
+  if (!merged.buys.length) {
+    openModal({
+      title: "Kein Kauf erkannt",
+      body: '<p style="margin:0">Auf ' + (files.length > 1 ? "den Bildern" : "dem Bild") + " habe ich keinen BTC-Kauf gefunden" + (merged.skipped ? " (" + merged.skipped + " Verkauf/Auszahlung übersprungen)" : "") + '.</p><p class="muted" style="margin:0">Am besten klappt es, wenn die Menge mit „BTC“ und der bezahlte Betrag (z. B. „-550 USDT“) gut lesbar im Bild sind – gerade und ohne Spiegelung.</p>',
+      foot: '<button class="btn" type="button" data-act="close-modal">Schließen</button>' + (BUY_ACC ? '<button class="btn btn-primary" type="button" data-act="pos-new" data-acc="' + esc(BUY_ACC) + '" data-back="1">Position von Hand</button>' : ""),
+    });
+    return;
+  }
+  // Ohne erkannten Betrag: Währung wie bei den übrigen Käufen, sonst wie beim letzten Mal
+  const qs = merged.buys.filter((b) => b.paid != null).map((b) => b.quote);
+  const app = S.data.meta.get("app") || {};
+  const q0 = qs.length ? qs.sort((a, b) => qs.filter((x) => x === b).length - qs.filter((x) => x === a).length)[0] : app.lastBuyQuote || coinQuotes("BTC")[0];
+  for (const b of merged.buys) if (b.paid == null) b.quote = q0;
+  openBuyReview(merged);
+}
+/** Wie weit weicht ein Kaufpreis vom Marktpreis des Tages ab? limit = ab wann es auffällt
+    (mit gespeichertem Tageskurs enger, sonst nur mit dem heutigen Kurs verglichen). */
+function buyPriceDev(price, quote, date) {
+  if (!(price > 0)) return null;
+  const s = date ? S.data.snaps.get(date) : null;
+  const exact = !!(s && s.rates && s.rates.BTC > 0 && (quote === "EUR" || (s.rates[quote] > 0)));
+  const m = convertAt(1, "BTC", quote, date);
+  if (!(m > 0)) return null;
+  return { dev: price / m - 1, market: m, limit: exact ? 0.2 : date && date !== isoDate() ? 0.45 : 0.25 };
+}
+/** Unsicher, wenn Einträge ohne Betrag dastehen oder Zeilen mit „BTC“ nicht lesbar waren. */
+function buyScanUnsure(r) {
+  if (!r.buys.length) return true;
+  if (r.buys.some((b) => b.paid == null && !b.received)) return true;
+  return (r.unread || 0) > 0;
+}
+/** Zwei Lesungen desselben Bildes zusammenführen: Einträge nach Höhe im Bild zuordnen; bei abweichender Menge
+    gewinnt die, deren Kaufpreis zum Marktpreis des Tages passt. */
+function combineBuyReads(a, b) {
+  const out = Object.assign({}, a, { buys: a.buys.map((x) => Object.assign({}, x)) });
+  out.platform = a.platform || b.platform;
+  out.skipped = Math.max(a.skipped, b.skipped);
+  const cb = (x) => x.cbox || x.box;
+  const tol = (x) => Math.max(12, ((cb(x) && cb(x).y1 - cb(x).y0) || 30) * 0.9);
+  const cy = (x) => (cb(x).y0 + cb(x).y1) / 2;
+  const fit = (x) => {
+    if (!(x.paid > 0) || !(x.qty > 0)) return 0.5;
+    const dev = buyPriceDev(x.paid / x.qty, x.quote, x.date);
+    if (dev == null) return 0.5;
+    return Math.abs(dev.dev) < 0.08 ? 1 : Math.abs(dev.dev) < dev.limit ? 0.7 : 0;
+  };
+  for (const y of b.buys) {
+    const x = out.buys.find((z) => cb(z) && cb(y) && Math.abs(cy(z) - cy(y)) < Math.max(tol(z), tol(y)));
+    if (!x) {
+      const z = Object.assign({}, y);
+      if (z.dateGuessed && z.box) {
+        // Datum vom nächsten Eintrag darüber (gleiche Tagesgruppe)
+        const above = out.buys.filter((q) => q.box && q.box.y0 < z.box.y0 && !q.dateGuessed).sort((p, q) => q.box.y0 - p.box.y0)[0];
+        if (above) { z.date = above.date; z.dateGuessed = false; }
+      }
+      out.buys.push(z);
+      continue;
+    }
+    if (x.paid == null && y.paid != null && fit(Object.assign({}, x, { paid: y.paid, quote: y.quote })) > 0) { x.paid = y.paid; x.quote = y.quote; x.received = false; }
+    if (Math.round(x.qty * 1e8) !== Math.round(y.qty * 1e8) && fit(Object.assign({}, x, { qty: y.qty })) > fit(x)) x.qty = y.qty;
+    if (x.dateGuessed && !y.dateGuessed) { x.date = y.date; x.dateGuessed = false; }
+    if (!x.time && y.time) x.time = y.time;
+    if (x.paid == null && y.received) x.received = true;
+    x.price = x.paid != null ? x.paid / x.qty : x.price;
+  }
+  out.buys.sort((p, q) => ((p.box && p.box.y0) || 0) - ((q.box && q.box.y0) || 0));
+  return out;
+}
+/** Derselbe Kauf auf mehreren Bildern (z. B. Swap-Verlauf und „Empfangen“ in der Wallet) nur einmal. */
+function mergeBuy(list, b) {
+  const sats = Math.round(b.qty * 1e8);
+  const same = list.find((x) => Math.round(x.qty * 1e8) === sats &&
+    (x.paid == null || b.paid == null || Math.abs(x.paid - b.paid) < 0.01) &&
+    (x.dateGuessed || b.dateGuessed || Math.abs(daysBetween(x.date, b.date)) <= 1));
+  if (!same) { list.push(Object.assign({}, b)); return; }
+  if (same.paid == null && b.paid != null) { same.paid = b.paid; same.quote = b.quote; same.price = b.price; same.received = false; }
+  if (b.paid != null && b.crop && (!same.crop || same.received)) same.crop = b.crop;
+  if (same.dateGuessed && !b.dateGuessed) { same.date = b.date; same.time = b.time; same.dateGuessed = false; }
+  if (!same.time && b.time) same.time = b.time;
+}
+
 /* ---------- Kassenzettel ---------- */
 async function scanReceipt(file) {
   if (!file) return;

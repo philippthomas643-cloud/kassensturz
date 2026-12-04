@@ -29,8 +29,12 @@ Philipp nutzt sie als App auf dem iPhone-Home-Bildschirm. UI-Sprache: Deutsch, p
     Verknüpfte Kauf-Buchung (`txId`, Umbuchung vom Zahlkonto oder Kontostand-Korrektur) liefert Menge/Betrag/Datum.
     Weniger auf dem Konto als in Positionen → älteste zuerst abbauen (FIFO). Panel „Gewinn & Verlust“ (Übersicht), Positionen im
     Konto-Detail, Formular `openPositionForm`. 1.4.0-Einkaufspreis (`meta/cost`) wird beim Start per `migrateCost` zu Positionen.
+    Kauf-Bilder (`openBuyScanSheet` → `scanBuys` in scan.js → `openBuyReview`): Doppelte prüft `buyDup` (gleicher `importKey`,
+    gleiche Position ±0,5 % Menge und ±3 Tage oder gleicher Betrag, sonst passende Buchung ohne Position → nur zuordnen).
   - `scanparse.js` – Auswertung erkannter Texte: `parseScreenshot` (Banking-App: Umsatzliste, Startseite, Mitteilungen; Revolut-erprobt),
-    `parseReceipt` (Kassenzettel), `guessCategory`. Ohne Abhängigkeiten, in Node testbar (exportiert `module.exports`).
+    `parseReceipt` (Kassenzettel), `parseBuys` (BTC-Käufe: Kaufbestätigung oder Liste wie Exodus-Swap-Verlauf; „+“-Mengen,
+    abgebuchter Betrag mit Minus, „Empfangen“ + heutiger Wert ≠ Kaufpreis), `guessCategory`. Ohne Abhängigkeiten
+    (exportiert `module.exports`; wegen `"type": "module"` zum Testen in Node als .cjs kopieren).
   - `scan.js` – Scannen: Bild vorbereiten (Graustufen, Dunkelmodus umkehren, Kontrast), Texterkennung mit tesseract.js
     (`docs/ocr/`, wird erst beim ersten Scannen geladen, danach offline im Cache `ks-ocr-…`), Prüfliste, Kontostand-Abgleich,
     Duplikatschutz (`importKey` an der Buchung), Fixkosten-Vorschläge; Kassenzettel öffnen das normale Buchungsformular vorausgefüllt
@@ -66,12 +70,12 @@ Philipp nutzt sie als App auf dem iPhone-Home-Bildschirm. UI-Sprache: Deutsch, p
    Die App auf dem iPhone holt sich das Update beim nächsten Öffnen selbst und zeigt „Was ist neu“.
 
 ### Hochladen (Push)
-- Hat die Sitzung Schreibzugriff auf `philippthomas643-cloud/kassensturz`: normal `git push`.
-- Sonst über Philipps Mac (Desktop-Verbindung, `device_bash`, Linux-VM): `gh` als Binary von den GitHub-Releases nach `$HOME/bin` holen,
-  Geräte-Login starten (`gh auth login -h github.com -p https -w` bzw. Device-Flow) und Philipp den Code auf github.com/login/device
-  eingeben lassen, dann `gh auth setup-git`. **Git nicht im verbundenen Ordner betreiben** (dort darf nichts gelöscht werden →
-  Git-Lock-Dateien bleiben hängen), sondern ins VM-Home klonen (`git clone https://github.com/philippthomas643-cloud/kassensturz.git`),
-  Änderungen per `git bundle` aus der Cloud übertragen, `git pull <bundle> main`, `git push`.
+- Aus Cowork heraus ist `git push` gesperrt (auch aus der Linux-VM auf Philipps Mac; nur clone/fetch gehen).
+- Ablauf: Commit in der Cloud (Autor `Claude <noreply@anthropic.com>`), `git bundle create … origin/main..main`, das Bundle per
+  `device_commit_files` als `~/Claude/kassensturz-<version>.bundle` auf Philipps Mac legen. Philipp startet dann
+  `~/Claude/kassensturz-hochladen.command` (Doppelklick oder im Terminal): klont nach `~/.kassensturz-repo`, übernimmt das
+  neueste Bundle und pusht (GitHub-Login über `gh`, falls installiert, sonst Git-Anmeldung des Macs).
+- **Git nicht im verbundenen Ordner betreiben** (dort darf nichts gelöscht werden → Git-Lock-Dateien bleiben hängen).
 
 ## Design
 - Schrift Geist (Zahlen immer tabellarisch), Karten mit 20px Radius, ruhige Flächen, keine harten Rahmen.
@@ -83,6 +87,9 @@ Philipp nutzt sie als App auf dem iPhone-Home-Bildschirm. UI-Sprache: Deutsch, p
 ## Scannen – Datenschutz
 - **Echte Screenshots oder Kassenzettel von Philipp nie ins Repo** (öffentlich!). Tests nutzen nur erfundene Bilder aus `test/fixtures.mjs`.
 - Die Texterkennung läuft auf dem Gerät; Bilder werden nicht gespeichert und nicht hochgeladen.
+- Kauf-Bilder sind oft **Handyfotos vom Bildschirm** (Moiré, Spiegelung): `prepareBuyImage` hochskalieren + Sauvola-Schwellwert,
+  Tesseract mit PSM 11 (`recognizeSparse`), bei Lücken zweiter Durchgang nur auf der Beträge-Spalte (`amountColumn`),
+  Abgleich per `combineBuyReads` (Kaufpreis gegen Tageskurs). `window.KS_DEBUG = true` loggt erkannte Zeilen in die Konsole.
 
 ## Stolperfallen
 - iOS: Safari und die installierte App haben **getrennte Speicher**. Push-Nachrichten gibt es nicht (kein Server) – Meldungen erscheinen in der App.

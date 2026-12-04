@@ -171,6 +171,11 @@ function coinLineHtml(c) {
   return '<button class="coin-line" type="button" data-act="pos-coin" data-cur="' + c + '"><span>' + (p.accs.length > 1 ? "Alle Konten: " : "") + "Ø Kaufpreis " + fmtPx(p.avg, p.quote) +
     (p.pct != null ? ' · <b class="' + plClass(p.pct) + '">' + fmtPct(p.pct * 100, { sign: true }) + "</b> (" + fmtAmt(p.pl, p.quote, { sign: true }) + ")" : "") + "</span>" + icon("right", "sm") + "</button>";
 }
+/** Konten-Seite, Gruppe Bitcoin: Käufe aus Bildern übernehmen. */
+function buyScanLineHtml() {
+  if (!btcAccounts().length) return "";
+  return '<button class="coin-line" type="button" data-act="buy-scan">' + icon("image", "sm") + "<span>Kauf-Bild einfügen – Käufe werden geprüft und als Position angelegt</span>" + icon("right", "sm") + "</button>";
+}
 /** Kurzinfo in der Kontozeile: „2 Positionen · +3,1 %“. */
 function accPosSub(a) {
   const ap = accountPositions(a.id);
@@ -183,12 +188,14 @@ function positionsSectionHtml(accId) {
   const ap = accountPositions(accId);
   if (!ap) return "";
   const c = ap.c;
-  const addBtn = '<button class="btn btn-sm" type="button" data-act="pos-new" data-acc="' + esc(accId) + '" data-back="1">' + icon("plus", "sm") + "Position hinzufügen</button>";
-  let h = '<div class="sec-title pos-sec"><span>Positionen</span>' + (ap.list.length ? addBtn : "") + "</div>";
+  const imgBtn = c === "BTC" ? '<button class="btn btn-sm" type="button" data-act="buy-scan" data-acc="' + esc(accId) + '">' + icon("image", "sm") + "Kauf-Bild</button>" : "";
+  const addBtn = '<button class="btn btn-sm" type="button" data-act="pos-new" data-acc="' + esc(accId) + '" data-back="1">' + icon("plus", "sm") + "Position</button>";
+  let h = '<div class="sec-title pos-sec"><span>Positionen</span><span class="pos-sec-b">' + imgBtn + (ap.list.length ? addBtn : "") + "</span></div>";
   if (!ap.list.length) {
     return h + '<div class="coin coin-empty"><p>Jeder Kauf eine eigene Position: mit eigenem Einkaufspreis und eigenem Gewinn – und das Konto zeigt die Summe. ' +
       (ap.free > 0 ? "Fang mit den " + fmtAmt(ap.free, c) + " an, die schon auf dem Konto sind." : "") + "</p>" +
-      '<button class="btn btn-primary btn-sm" type="button" data-act="pos-new" data-acc="' + esc(accId) + '" data-back="1">' + icon("plus", "sm") + (ap.free > 0 ? "Einkaufspreis eintragen" : "Erste Position") + "</button></div>";
+      '<div class="pos-empty-b"><button class="btn btn-primary btn-sm" type="button" data-act="pos-new" data-acc="' + esc(accId) + '" data-back="1">' + icon("plus", "sm") + (ap.free > 0 ? "Einkaufspreis eintragen" : "Erste Position") + "</button>" +
+      (c === "BTC" ? '<button class="btn btn-sm" type="button" data-act="buy-scan" data-acc="' + esc(accId) + '">' + icon("image", "sm") + "Aus Kauf-Bild</button>" : "") + "</div></div>";
   }
   const t = ap.total;
   if (t.qty > 0) {
@@ -318,30 +325,41 @@ function openPositionForm(o = {}) {
         }
       }
       const pid = pos ? pos.id : newId("pos");
-      const ops = [];
-      const doc = { accountId: accId, qty: round(qty, coinDec(c)), paid: round(paid, 6), quote: q, date, note, createdAt: pos ? pos.createdAt || Date.now() : Date.now(), updatedAt: Date.now() };
-      if (pos && pos.demo) doc.demo = true;
-      if (mode === "buy") {
-        const old = pos && pos.txId ? S.data.tx.get(pos.txId) : null;
-        const tid = old ? old.id : newId("tx");
-        const base = old ? stripId(old) : { createdAt: Date.now() };
-        delete base.toAccountId; delete base.toAmount; delete base.category;
-        const label = note || c + "-Kauf";
-        const e = pay ? toEUR(paid, pay.currency) : toEUR(qty, c);
-        const tx = Object.assign(base, pay
-          ? { kind: "transfer", accountId: pay.id, amount: round(paid, 6), toAccountId: accId, toAmount: round(qty, coinDec(c)) }
-          : { kind: "adjust", accountId: accId, amount: round(qty, coinDec(c)) },
-          { date, note: label, eur: e == null ? null : round(e, 2), posId: pid, updatedAt: Date.now() });
-        ops.push(["tx", tid, "set", tx]);
-        doc.txId = tid;
-        if (isNew) ops.push(["meta", "app", "update", { lastPosPay: payId }]);
-      }
-      ops.push(["positions", pid, "set", doc]);
+      const ops = positionOps({ pid, pos, accId, c, mode, payId, qty, paid, quote: q, date, note });
+      if (isNew && mode === "buy") ops.push(["meta", "app", "update", { lastPosPay: payId }]);
       await dbBatch(ops);
       toast(isNew ? "Position " + n + " gespeichert" : "Position gespeichert");
       if (o.back) openAccountDetail(accId); else closeModal();
     }),
   });
+}
+/** Speicher-Schritte für eine Position – bei „Neu gekauft“ (mode buy) samt Kauf-Buchung:
+    Umbuchung vom Zahlkonto (payId) oder Kontostand-Korrektur. paid ist in der Währung des Zahlkontos bzw. in quote. */
+function positionOps(o) {
+  const c = o.c;
+  const pay = o.payId ? S.data.accounts.get(o.payId) : null;
+  const doc = Object.assign(o.pos ? stripId(o.pos) : {}, {
+    accountId: o.accId, qty: round(o.qty, coinDec(c)), paid: round(o.paid, 6), quote: pay ? pay.currency : o.quote, date: o.date, note: o.note || "",
+    createdAt: o.pos ? o.pos.createdAt || Date.now() : Date.now(), updatedAt: Date.now(),
+  }, o.extra || {});
+  const ops = [];
+  if (o.mode === "buy") {
+    const old = o.pos && o.pos.txId ? S.data.tx.get(o.pos.txId) : null;
+    const tid = old ? old.id : newId("tx");
+    const base = old ? stripId(old) : { createdAt: Date.now() };
+    delete base.toAccountId; delete base.toAmount; delete base.category;
+    const e = pay ? toEUR(o.paid, pay.currency) : toEUR(o.qty, c);
+    const tx = Object.assign(base, pay
+      ? { kind: "transfer", accountId: pay.id, amount: round(o.paid, 6), toAccountId: o.accId, toAmount: round(o.qty, coinDec(c)) }
+      : { kind: "adjust", accountId: o.accId, amount: round(o.qty, coinDec(c)) },
+      { date: o.date, note: o.note || c + "-Kauf", eur: e == null ? null : round(e, 2), posId: o.pid, updatedAt: Date.now() });
+    if (o.time) tx.time = o.time;
+    ops.push(["tx", tid, "set", tx]);
+    doc.txId = tid;
+  } else if (!o.linkTx) delete doc.txId;
+  if (o.linkTx) { doc.txId = o.linkTx; ops.push(["tx", o.linkTx, "update", { posId: o.pid }]); }
+  ops.push(["positions", o.pid, "set", doc]);
+  return ops;
 }
 async function posDelete(id) {
   const p = S.data.positions.get(id);
@@ -417,4 +435,246 @@ async function migrateCost() {
   }
   ops.push(["meta", "cost", "update", { migratedAt: Date.now() }]);
   await dbBatch(ops);
+}
+
+/* ---------- BTC-Käufe aus Bildern (Kaufbestätigung, Sparplan-Liste) ---------- */
+let BUY_ACC = null; // Konto, aus dem „Kauf-Bild“ geöffnet wurde
+function btcAccounts() { return accountsList(false).filter((a) => a.currency === "BTC"); }
+function openBuyScanSheet(accId) {
+  const accs = btcAccounts();
+  if (!accs.length) { toast("Leg zuerst ein Bitcoin-Konto an.", { action: "Konto anlegen", onAction: () => openAccountForm() }); return; }
+  BUY_ACC = accId && S.data.accounts.get(accId) ? accId : null;
+  const canPaste = !!(navigator.clipboard && navigator.clipboard.read);
+  const onPaste = (e) => {
+    const files = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => /^image\//.test(f.type));
+    if (files.length) { e.preventDefault(); scanBuys(files); }
+  };
+  document.addEventListener("paste", onPaste);
+  openModal({
+    title: "Kauf-Bild einlesen",
+    body: '<p style="margin:0">Screenshot oder Foto von einem BTC-Kauf – z. B. die Bestätigung deines Sparplans oder eine Liste mit mehreren Käufen.</p>' +
+      '<div class="buy-steps"><div>' + icon("image", "sm") + "<span>Ich lese Menge, Betrag und Datum aus</span></div><div>" + icon("check", "sm") + "<span>prüfe, ob es die Position schon gibt</span></div><div>" + icon("layers", "sm") + "<span>und lege sie als Position an – du bestätigst vorher</span></div></div>" +
+      '<div class="buy-pick"><button class="btn btn-primary" type="button" data-act="buy-pick">' + icon("image", "sm") + "Bilder auswählen</button>" +
+      (canPaste ? '<button class="btn" type="button" data-act="buy-paste">' + icon("copy", "sm") + "Kopiertes Bild einfügen</button>" : "") + "</div>" +
+      '<p class="faint" style="margin:0;font-size:12.5px">' + icon("lock", "sm") + " Die Texterkennung läuft auf deinem Gerät – das Bild verlässt es nicht. Mehrere Bilder auf einmal gehen auch.</p>",
+    onClose: () => document.removeEventListener("paste", onPaste),
+  });
+}
+function pickBuyImages() { const i = $("#scan-buy"); if (!i) return; i.value = ""; i.click(); }
+async function pasteBuyImage() {
+  try {
+    const items = await navigator.clipboard.read();
+    const files = [];
+    for (const it of items) {
+      const type = it.types.find((t) => /^image\//.test(t));
+      if (type) { const b = await it.getType(type); files.push(new File([b], "eingefuegt." + (type.split("/")[1] || "png"), { type })); }
+    }
+    if (!files.length) { toast("In der Zwischenablage ist kein Bild. Kopier zuerst das Bild (lange drücken → Kopieren).", { err: true }); return; }
+    scanBuys(files);
+  } catch (e) {
+    toast("Einfügen ging nicht – wähl das Bild lieber über „Bilder auswählen“.", { err: true });
+    console.warn(e);
+  }
+}
+const buyKey = (b) => (b.dateGuessed ? "?" : b.date) + "|" + Math.round(b.qty * 1e8) + "|" + Math.round((b.paid || 0) * 100) + "|" + b.quote;
+const sameQty = (a, b) => Math.abs(a - b) <= Math.max(2e-8, b * 0.005);
+/** Gibt es diesen Kauf schon? exact = schon aus einem Bild übernommen, pos = gleiche Position, tx = Buchung ohne Position (nur zuordnen). */
+function buyDup(b, accId, usedTx) {
+  for (const p of S.data.positions.values()) {
+    if (p.importKey !== b.key) continue;
+    const v = posValues(p);
+    if (v) return { kind: "exact", accId: v.accountId, p: Object.assign({ id: p.id }, v) };
+  }
+  for (const a of btcAccounts()) {
+    const ap = accountPositions(a.id);
+    if (!ap) continue;
+    for (const p of ap.list) {
+      if (!sameQty(p.qty, b.qty)) continue;
+      const paidQ = b.paid != null ? convert(p.paid, p.quote, b.quote) : null;
+      const samePaid = paidQ != null && Math.abs(paidQ - b.paid) <= Math.max(0.5, b.paid * 0.02);
+      if (Math.abs(daysBetween(p.date, b.date)) <= 3 || samePaid) return { kind: "pos", accId: a.id, p };
+    }
+  }
+  if (accId) {
+    for (const t of S.data.tx.values()) {
+      if (usedTx && usedTx.has(t.id)) continue;
+      if (t.posId && S.data.positions.has(t.posId)) continue;
+      let q = null;
+      if (t.kind === "transfer" && t.toAccountId === accId) q = Math.abs(t.toAmount);
+      else if ((t.kind === "adjust" || t.kind === "income") && t.accountId === accId && t.amount > 0) q = Math.abs(t.amount);
+      if (q != null && sameQty(q, b.qty) && Math.abs(daysBetween(t.date, b.date)) <= 3) return { kind: "tx", t };
+    }
+  }
+  return null;
+}
+function buyDupNote(i, d, checked) {
+  if (d.kind === "tx") return '<span class="scan-dupx">' + icon("swap", "sm") + "Buchung vom " + fmtDate(d.t.date, true) + " gefunden – wird nur als Position zugeordnet, Kontostand bleibt</span>";
+  const p = d.p;
+  const where = d.accId ? " in „" + esc((S.data.accounts.get(d.accId) || {}).name || "") + "“" : "";
+  const what = d.kind === "exact" ? "Schon übernommen" : "Gleiche Position schon da";
+  return '<span class="scan-dupq">' + icon("alert", "sm") + "<span>" + what + where + ": " + (p.n ? "Position " + p.n + " · " : "") + fmtDate(p.date, true) + " · " + fmtAmt(p.qty, "BTC") + " zu " + fmtPx(p.paid / p.qty, p.quote) + "</span></span>" +
+    '<span class="seg scan-dupa" role="group" aria-label="Doppelt oder neu?"><button type="button" data-dupans="dup" data-i="' + i + '" aria-pressed="' + !checked + '">Doppelt</button>' +
+    '<button type="button" data-dupans="ok" data-i="' + i + '" aria-pressed="' + checked + '">Neuer Kauf</button></span>';
+}
+function openBuyReview(r) {
+  const accs = btcAccounts();
+  const app = S.data.meta.get("app") || {};
+  // Konto: woher geöffnet › Name im Bild (z. B. „NanoS“) › zuletzt benutzt › erstes
+  const txt = String(r.text || "").toLowerCase();
+  const byName = accs.find((a) => String(a.name).toLowerCase().split(/[^a-z0-9äöüß]+/).some((w) => w.length >= 4 && w !== "bitcoin" && txt.includes(w)));
+  let accId = BUY_ACC || (byName ? byName.id : app.buyScanAcc && accs.some((a) => a.id === app.buyScanAcc) ? app.buyScanAcc : accs[0].id);
+  const buys = r.buys.map((b) => Object.assign({}, b, { key: buyKey(b) }));
+  const quotes = coinQuotes("BTC");
+  const payAccs = accountsList(false).filter((x) => quotes.includes(x.currency));
+  const pay0 = app.lastPosPay && payAccs.some((x) => x.id === app.lastPosPay) ? app.lastPosPay : "";
+  let dups = [];
+  const calcDups = () => {
+    const used = new Set();
+    dups = buys.map((b) => {
+      const d = buyDup(b, accId, used);
+      if (d && d.kind === "tx") {
+        used.add(d.t.id);
+        // Betrag fehlt im Bild, steht aber in der gefundenen Umbuchung
+        const from = d.t.kind === "transfer" ? S.data.accounts.get(d.t.accountId) : null;
+        if (b.paid == null && from && quotes.includes(from.currency)) { b.paid = Math.abs(d.t.amount); b.quote = from.currency; b.fromTx = true; }
+      }
+      return d;
+    });
+  };
+  calcDups();
+  const qFmt = (v) => fmtNum(v, 0, 8).replace(/\./g, "");
+  const rowHtml = (b, i) => {
+    const d = dups[i];
+    const on = (!d || d.kind === "tx") && b.paid != null || (!d && !b.received && b.paid == null);
+    return '<div class="scan-row buy-row' + (d && d.kind !== "tx" ? " dup ask" : "") + (on ? "" : " off") + '" data-i="' + i + '">' +
+      '<input type="checkbox" class="scan-ck" id="by-ck-' + i + '"' + (on ? " checked" : "") + ' aria-label="Übernehmen">' +
+      (b.crop ? '<img class="buy-crop" src="' + b.crop + '" alt="Ausschnitt aus deinem Bild">' : "") +
+      '<label class="buy-f scan-m"><input class="scan-in" id="by-q-' + i + '" inputmode="decimal" value="' + esc(qFmt(b.qty)) + '" aria-label="Menge BTC"><span>BTC</span></label>' +
+      '<label class="buy-f scan-a"><input class="scan-in" id="by-p-' + i + '" inputmode="decimal" value="' + (b.paid != null ? esc(fmtNum(b.paid, 2, 2)) : "") + '" placeholder="Betrag" aria-label="Bezahlt">' +
+      (quotes.length > 1 ? '<button type="button" class="buy-q" data-qi="' + i + '" title="Währung wechseln">' + quoteUnit(b.quote) + "</button>" : "<span>" + quoteUnit(b.quote) + "</span>") + "</label>" +
+      '<input class="scan-in scan-d" type="date" id="by-d-' + i + '" value="' + esc(b.date) + '" aria-label="Kaufdatum">' +
+      '<span class="scan-c buy-px" id="by-x-' + i + '"></span>' +
+      '<div class="scan-note" id="by-n-' + i + '"></div></div>';
+  };
+  const body =
+    '<p class="muted" style="margin:0;font-size:13.5px">' + (r.platform ? "<b>" + esc(r.platform) + "</b> erkannt · " : "") + buys.length + (buys.length === 1 ? " Kauf" : " Käufe") +
+    (r.skipped ? " · " + r.skipped + (r.skipped === 1 ? " Verkauf/Auszahlung" : " Verkäufe/Auszahlungen") + " übersprungen" : "") + ". Prüf kurz Menge, Betrag und Datum.</p>" +
+    (accs.length > 1 ? fieldHtml("Bitcoin-Konto", '<select class="select" id="by-acc">' + accs.map((a) => '<option value="' + esc(a.id) + '"' + (a.id === accId ? " selected" : "") + ">" + esc(a.name) + "</option>").join("") + "</select>") : '<input type="hidden" id="by-acc" value="' + esc(accId) + '">') +
+    '<div class="field"><span class="lbl">Neue Käufe</span>' + segHtml("by-mode", [["buy", "BTC dazubuchen"], ["have", "Schon im Kontostand"]], "buy") + '<span class="hint" id="by-mode-hint"></span></div>' +
+    '<div id="by-pay-wrap">' + fieldHtml("Bezahlt von", '<select class="select" id="by-pay"><option value="">Nicht aus Kassensturz</option>' + payAccs.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === pay0 ? " selected" : "") + ">" + esc(x.name) + " · " + x.currency + "</option>").join("") + "</select>") + "</div>" +
+    '<div class="sec-title">Käufe</div><div class="scan-list">' + buys.map(rowHtml).join("") + "</div>";
+  let modeTouched = false;
+  openModal({
+    title: "BTC-Käufe übernehmen",
+    wide: true,
+    body,
+    foot: '<button class="btn" type="button" data-act="close-modal">Abbrechen</button><button class="btn btn-primary" type="submit" id="by-save">Übernehmen</button>',
+    onMount: (f) => {
+      let lastAcc = accId;
+      const upd = (e) => {
+        accId = val(f, "by-acc");
+        if (accId !== lastAcc) {
+          lastAcc = accId; calcDups();
+          buys.forEach((b, i) => {
+            const d = dups[i];
+            f.querySelector("#by-ck-" + i).checked = (!d || d.kind === "tx") && b.paid != null || (!d && !b.received && b.paid == null);
+            if (b.fromTx && !val(f, "by-p-" + i)) f.querySelector("#by-p-" + i).value = fmtNum(b.paid, 2, 2);
+          });
+        }
+        const ap = accountPositions(accId);
+        const free = ap ? ap.free : 0;
+        // Wie viel kommt neu dazu (ohne Doppelte und ohne Käufe, die schon als Buchung da sind)?
+        let need = 0;
+        buys.forEach((b, i) => { if (f.querySelector("#by-ck-" + i).checked && !(dups[i] && dups[i].kind === "tx")) need += parseNum(val(f, "by-q-" + i), "BTC") || 0; });
+        if (!modeTouched) {
+          const m = need > 0 && free >= need - 1e-8 ? "have" : "buy";
+          for (const x of $$('[data-seg="by-mode"] [data-seg-val]', f)) x.setAttribute("aria-pressed", String(x.dataset.segVal === m));
+          f.querySelector("#seg-by-mode").value = m;
+        }
+        const mode = val(f, "seg-by-mode");
+        f.querySelector("#by-pay-wrap").hidden = mode !== "buy";
+        f.querySelector("#by-mode-hint").textContent = mode === "buy"
+          ? "Erhöht den Kontostand um die gekauften BTC" + (val(f, "by-pay") ? " und bucht den Betrag vom Zahlkonto ab." : ".")
+          : "Die BTC sind schon im Kontostand (z. B. per Kontostand aktualisieren) – es wird nur die Position angelegt. Ohne Position gerade: " + fmtAmt(free, "BTC") + ".";
+        let n = 0;
+        buys.forEach((b, i) => {
+          const row = f.querySelector('.buy-row[data-i="' + i + '"]');
+          const ck = f.querySelector("#by-ck-" + i);
+          if (ck.checked) n++;
+          row.classList.toggle("off", !ck.checked);
+          row.classList.toggle("dup", !!dups[i] && dups[i].kind !== "tx");
+          row.classList.toggle("ask", !!dups[i] && dups[i].kind !== "tx");
+          const note = f.querySelector("#by-n-" + i);
+          const html = dups[i] ? buyDupNote(i, dups[i], ck.checked)
+            : b.received && b.paid == null ? '<span class="scan-dupx">' + icon("info", "sm") + "Empfangen – im Bild steht kein Kaufpreis. Trag den Betrag ein, wenn es ein Kauf war.</span>"
+            : b.dateGuessed ? '<span class="scan-dupx">' + icon("info", "sm") + "Kein Datum erkannt – bitte prüfen</span>" : b.time ? esc(b.time) + " Uhr" : "";
+          if (note.innerHTML !== html) note.innerHTML = html;
+          const q = parseNum(val(f, "by-q-" + i), "BTC"), p = parseNum(val(f, "by-p-" + i), b.quote);
+          const price = q > 0 && p > 0 ? p / q : null;
+          const now = convert(1, "BTC", b.quote);
+          const dv = price ? buyPriceDev(price, b.quote, val(f, "by-d-" + i) || b.date) : null;
+          const odd = dv && Math.abs(dv.dev) > dv.limit;
+          row.classList.toggle("odd", !!odd);
+          f.querySelector("#by-x-" + i).innerHTML = price
+            ? (odd ? '<span class="warn-t">' + icon("alert", "sm") + "Kurs damals ca. " + fmtPx(dv.market, b.quote) + " – Zahlen prüfen</span>" : "zu " + fmtPx(price, b.quote) + (now ? ' · <b class="' + plClass(now / price - 1) + '">' + fmtPct((now / price - 1) * 100, { sign: true }) + "</b>" : ""))
+            : '<span class="neg">Betrag fehlt</span>';
+        });
+        const sb = f.querySelector("#by-save");
+        sb.textContent = n ? n + (n === 1 ? " Position übernehmen" : " Positionen übernehmen") : "Übernehmen";
+        sb.disabled = !n;
+      };
+      f.addEventListener("change", upd);
+      f.addEventListener("input", (e) => { if (/^by-[qp]-/.test(e.target.id || "")) upd(e); });
+      f.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-dupans]");
+        if (b) { f.querySelector("#by-ck-" + b.dataset.i).checked = b.dataset.dupans === "ok"; upd(); return; }
+        const qb = e.target.closest("[data-qi]");
+        if (qb) {
+          e.preventDefault();
+          const x = buys[+qb.dataset.qi];
+          x.quote = quotes[(quotes.indexOf(x.quote) + 1) % quotes.length];
+          qb.textContent = quoteUnit(x.quote);
+          upd();
+          return;
+        }
+      });
+      bindSegs(f, (name) => { if (name === "by-mode") modeTouched = true; upd(); });
+      upd();
+    },
+    onSubmit: (f) => guarded(f.querySelector("#by-save"), async () => {
+      const mode = val(f, "seg-by-mode");
+      const payId = mode === "buy" ? val(f, "by-pay") : "";
+      const pay = payId ? S.data.accounts.get(payId) : null;
+      const ops = [];
+      let n = 0, haveQty = 0;
+      for (let i = 0; i < buys.length; i++) {
+        if (!f.querySelector("#by-ck-" + i).checked) continue;
+        const b = buys[i];
+        const qty = parseNum(val(f, "by-q-" + i), "BTC");
+        const paidIn = parseNum(val(f, "by-p-" + i), b.quote);
+        if (!(qty > 0)) { toast("Bei Kauf " + (i + 1) + " fehlt die Menge.", { err: true }); f.querySelector("#by-q-" + i).focus(); return; }
+        if (!(paidIn > 0)) { toast("Bei Kauf " + (i + 1) + " fehlt der Betrag.", { err: true }); f.querySelector("#by-p-" + i).focus(); return; }
+        const date = validISO(val(f, "by-d-" + i)) ? val(f, "by-d-" + i) : b.date;
+        const d = dups[i];
+        const link = d && d.kind === "tx" ? d.t.id : null;
+        const m = link ? "have" : mode;
+        // Betrag in die Währung des Zahlkontos umrechnen (Tageskurs des Kaufs)
+        const paid = m === "buy" && pay && pay.currency !== b.quote ? convertAt(paidIn, b.quote, pay.currency, date) : paidIn;
+        if (paid == null) { toast("Für die Umrechnung fehlt ein Kurs.", { err: true }); return; }
+        if (m === "have" && !link) haveQty += qty;
+        const note = (r.platform ? r.platform + "-Kauf" : "BTC-Kauf") + (b.time ? " " + b.time : "");
+        ops.push(...positionOps({ pid: newId("pos"), accId, c: "BTC", mode: m, payId: m === "buy" ? payId : "", qty, paid, quote: b.quote, date, time: b.time, note, linkTx: link, extra: { importKey: b.key, source: "image", time: b.time || undefined } }));
+        n++;
+      }
+      if (haveQty > 0) {
+        const ap = accountPositions(accId);
+        if (haveQty > (ap ? ap.free : 0) + 1e-8) { toast("Auf dem Konto sind nur " + fmtAmt(ap ? ap.free : 0, "BTC") + " ohne Position. Wähl „BTC dazubuchen“, wenn die Käufe noch nicht im Kontostand sind.", { err: true }); return; }
+      }
+      const usedQ = buys.filter((b, i) => f.querySelector("#by-ck-" + i).checked).map((b) => b.quote);
+      ops.push(["meta", "app", "update", { buyScanAcc: accId, lastPosPay: mode === "buy" ? payId : app.lastPosPay || "", lastBuyQuote: usedQ[0] || app.lastBuyQuote || "USDT" }]);
+      await dbBatch(ops);
+      toast(n === 1 ? "Position übernommen" : n + " Positionen übernommen");
+      openAccountDetail(accId);
+    }),
+  });
 }

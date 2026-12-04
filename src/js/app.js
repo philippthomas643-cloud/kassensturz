@@ -96,6 +96,9 @@ const ACTIONS = {
   "pos-edit": (el) => openPositionForm({ id: el.dataset.id, back: true }),
   "pos-delete": (el) => guarded(null, () => posDelete(el.dataset.id)),
   "pos-coin": (el) => openCoinPositions(el.dataset.cur),
+  "buy-scan": (el) => openBuyScanSheet(el.dataset.acc),
+  "buy-pick": () => pickBuyImages(),
+  "buy-paste": () => pasteBuyImage(),
   "dup-review": () => openDupReview(),
   "dup-del": (el) => guarded(null, () => dupDelete(el.dataset.id)),
   "dup-ok": (el) => guarded(null, () => dupConfirm(el.dataset.key)),
@@ -170,10 +173,10 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   const t = e.target;
-  if (t.id === "scan-shot" || t.id === "scan-receipt") {
+  if (t.id === "scan-shot" || t.id === "scan-receipt" || t.id === "scan-buy") {
     const files = Array.from(t.files || []);
     t.value = ""; // dasselbe Bild nochmal wählen können
-    if (files.length) { if (t.id === "scan-shot") scanScreenshots(files); else scanReceipt(files[0]); }
+    if (files.length) { if (t.id === "scan-shot") scanScreenshots(files); else if (t.id === "scan-buy") scanBuys(files); else scanReceipt(files[0]); }
     return;
   }
   if (t.id === "st-import" || t.id === "wl-import") {

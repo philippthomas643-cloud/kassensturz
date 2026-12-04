@@ -4,6 +4,16 @@
    ====================================================================== */
 const CHANGELOG = [
   {
+    v: "1.6.0",
+    date: "2026-12-05",
+    items: [
+      "Neu: Kauf-Bilder einfügen – Foto oder Screenshot von deinen BTC-Käufen (z. B. Swap-Verlauf USDT → BTC) bei Konten einlesen, die App legt daraus Positionen an",
+      "Die App prüft selbst, ob es den Kauf schon gibt: schon übernommen, gleiche Position oder eine passende Buchung – so entstehen keine Doppelbuchungen",
+      "Zu jedem erkannten Kauf siehst du den Ausschnitt aus deinem Bild zum Nachprüfen; auffällige Preise werden markiert",
+      "„Empfangen“-Einträge aus der Wallet zählen nicht als Kaufpreis – dort steht nur der heutige Wert",
+    ],
+  },
+  {
     v: "1.5.0",
     date: "2026-11-05",
     items: [

@@ -552,6 +552,61 @@ try {
   ok((await pm.textContent(".coins-panel")).includes("+" + pctTxt(P / 80000 - 1)) && /1 Position/.test(await pm.textContent(".coins-panel")), "Einkaufspreis aus 1.4.0 als Position übernommen");
   await cm.close();
 
+  /* ---------------- 13c. Kauf-Bilder als Positionen ---------------- */
+  step("Kauf-Bilder als Positionen");
+  const cb = await phoneContext(browser);
+  await mockRates(cb, "ok", { btc: 45000, eurusdt: 1.13 });
+  const pb = await cb.newPage();
+  watchErrors(pb, errors);
+  await pb.goto(BASE);
+  await pb.click('[data-act="start-empty"]');
+  await newAcc(pb, "Ledger NanoS", "BTC", "0,05");
+  await newAcc(pb, "Exodus USDT", "USDT", "2.000");
+  // Älterer Kauf als normale Umbuchung, ohne Position
+  await pb.click('.quick [data-kind="transfer"]');
+  await pb.waitForSelector("#tx-amt");
+  const pick = async (sel, name) => pb.selectOption(sel, await pb.$$eval(sel + " option", (os, n) => os.find((o) => o.textContent.startsWith(n)).value, name));
+  await pick("#tx-acc", "Exodus USDT");
+  await pick("#tx-to", "Ledger NanoS");
+  await fill(pb, "#tx-amt", "470");
+  await fill(pb, "#tx-toamt", "0,0102541");
+  await pb.fill("#tx-date", "2026-11-11");
+  await pb.uncheck("#tx-pos");
+  await pb.click("#tx-save");
+  await pb.waitForSelector(".modal", { state: "detached", timeout: 3000 });
+  await closeToasts(pb);
+  const scanImg = async (file) => {
+    await pb.goto(BASE + "#konten");
+    await pb.click('.coin-line[data-act="buy-scan"]');
+    await pb.waitForSelector('[data-act="buy-pick"]');
+    await pb.setInputFiles("#scan-buy", [path.join(fx, file)]);
+    await pb.waitForSelector("#by-save", { timeout: 180000 });
+    return pb.$$eval(".buy-row", (rs) => rs.map((r) => ({ on: r.querySelector(".scan-ck").checked, q: r.querySelector('[id^="by-q"]').value, p: r.querySelector('[id^="by-p"]').value, d: r.querySelector('[id^="by-d"]').value, note: r.querySelector(".scan-note").textContent, crop: !!r.querySelector(".buy-crop") })));
+  };
+  const r1 = await scanImg("swaps.png");
+  const has = (rows, q, p) => rows.find((r) => r.q === q && (p == null || r.p === p));
+  ok(r1.length === 2 && has(r1, "0,0098765", "500,00") && has(r1, "0,0101234", "520,00") && r1.every((r) => r.d === "2026-12-03" && r.on && r.crop), "Swap-Verlauf: 2 Käufe mit Menge, USDT-Betrag, Datum und Bildausschnitt (" + r1.map((r) => r.q + "/" + r.p + "/" + r.d).join(", ") + ")");
+  await seg(pb, "by-mode", "buy");
+  await pb.selectOption("#by-pay", await pb.$eval("#by-pay", (sel) => Array.from(sel.options).find((o) => o.textContent.startsWith("Exodus")).value));
+  await pb.click("#by-save");
+  await pb.waitForSelector(".pos-sec", { timeout: 3000 });
+  ok((await pb.$$(".pos-row")).length === 2, "Als 2 Positionen angelegt");
+  await noModal(pb);
+  const balOf = async (name) => { await noModal(pb); await pb.goto(BASE + "#konten"); return pb.textContent('.acc-row:has-text("' + name + '") .bal .n'); };
+  ok(/0,080254 BTC/.test(await balOf("Ledger")) && /510,00 USDT/.test(await balOf("Exodus")), "Kontostände: Ledger 0,080254 BTC, Exodus −1.020 USDT");
+  const r2 = await scanImg("swaps.png");
+  ok(r2.every((r) => !r.on && /Schon übernommen/.test(r.note)) && (await pb.isDisabled("#by-save")), "Gleiches Bild nochmal: beide als schon übernommen erkannt, nichts angehakt");
+  await noModal(pb);
+  const r3 = await scanImg("wallet.png");
+  const e1 = has(r3, "0,0101234"), e2 = has(r3, "0,0102541");
+  ok(r3.length === 2 && e1 && !e1.on && /Gleiche Position schon da/.test(e1.note), "Wallet „Empfangen“: Kauf aus dem Swap als gleiche Position erkannt");
+  ok(e2 && e2.on && e2.p === "470,00" && /Buchung vom 11\. Nov\. 2026 gefunden|Buchung vom 11\.11\.2026 gefunden/.test(e2.note), "Älterer Kauf: Umbuchung gefunden → nur zuordnen, Betrag aus der Buchung (" + (e2 ? e2.note : "–") + ")");
+  if (process.env.KS_SHOTS) { await pb.waitForTimeout(400); await pb.screenshot({ path: path.join(root, "test", "shots", "buy-review.png") }); }
+  await pb.click("#by-save");
+  await pb.waitForSelector(".pos-sec", { timeout: 3000 });
+  ok((await pb.$$(".pos-row")).length === 3 && /0,080254 BTC/.test(await balOf("Ledger")), "Zugeordnet: 3 Positionen, Kontostand unverändert");
+  await cb.close();
+
   /* ---------------- 14. Kursquellen ---------------- */
   step("Kursquellen");
   const c2 = await phoneContext(browser);

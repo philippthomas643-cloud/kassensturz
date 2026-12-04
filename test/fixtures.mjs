@@ -1,4 +1,4 @@
-// Erfundene Testbilder (keine echten Daten): eine Umsatzliste im Stil einer Banking-App und ein Kassenzettel-Foto.
+// Erfundene Testbilder (keine echten Daten): Umsatzliste einer Banking-App, Kassenzettel-Foto, Swap-Verlauf und Wallet einer Krypto-App.
 import fs from "node:fs";
 export async function renderFixtures(browser, dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -34,5 +34,21 @@ export async function renderFixtures(browser, dir) {
   <div>--------------------------------</div>
   <div style="text-align:center">04.10.2026 18:42</div><div style="text-align:center">Vielen Dank!</div></div></body></html>`);
   await page.screenshot({ path: dir + "/kassenzettel.jpg", type: "jpeg", quality: 82 });
+  // Wallet-App am Computer (erfunden): Swap-Verlauf USDT → BTC und „Letzte Aktionen“ mit Empfang
+  await page.setViewportSize({ width: 1200, height: 560 });
+  const css = `body{margin:0;background:#1b1d2b;color:#fff;font:16px 'Helvetica Neue',Arial,sans-serif}.w{padding:30px 40px}.h{font-size:24px;font-weight:700;margin-bottom:24px}
+  .day{padding:12px 16px;border-top:1px solid #3a3d55;border-bottom:1px solid #3a3d55;color:#cfd2e6;font-size:15px;font-weight:600}
+  .r{display:flex;align-items:center;padding:16px;border-bottom:1px solid #3a3d55}.l{width:220px}.l b{display:block;font-size:15px}.l span{color:#aab;font-size:14px}
+  .m{flex:1;color:#dde;font-size:15px}.a{text-align:right;font-weight:700}.a .g{color:#3ddc84;font-size:17px}.a .s{font-size:15px;margin-top:4px}`;
+  const swap = (name, time, btc, usdt) => `<div class="r"><div class="l"><b>${name}</b><span>${time}</span></div><div class="m">Tether USD &nbsp; → &nbsp; Bitcoin Wallet</div><div class="a"><div class="g">+${btc} BTC</div><div class="s">-${usdt} USDT</div></div></div>`;
+  await page.setContent(`<html><body><style>${css}</style><div class="w"><div class="h">Swappen · Verlauf</div><div class="day">3.12.2026 – Heute</div>
+  ${swap("MoonPay Trade", "22:28", "0,0098765", "500")}${swap("Exodus", "19:30", "0,0101234", "520")}</div></body></html>`);
+  await page.screenshot({ path: dir + "/swaps.png" });
+  const recv = (time, btc, eur) => `<div class="r"><div class="l"><b>Empfangen</b><span>${time}</span></div><div class="m">bc1qtestadresse0000000000000000</div><div class="a"><div class="g">+${btc} BTC</div><div class="s">+€${eur}</div></div></div>`;
+  await page.setContent(`<html><body><style>${css}</style><div class="w"><div class="h">Bitcoin Wallet</div><div style="font-size:40px;font-weight:700">0,0802540 BTC</div>
+  <div style="color:#aab;margin:6px 0 26px">€3.611,43 &nbsp; 1 BTC = €45.000,00</div><div class="h" style="font-size:18px;margin-bottom:10px">Letzte Aktionen</div>
+  <div class="day">3.12.2026 – Heute</div>${recv("19:32", "0,0101234", "455,55")}<div class="day">11.11.2026</div>${recv("17:40", "0,0102541", "461,43")}</div></body></html>`);
+  await page.setViewportSize({ width: 1200, height: 640 });
+  await page.screenshot({ path: dir + "/wallet.png" });
   await page.close();
 }

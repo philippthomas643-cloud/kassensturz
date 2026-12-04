@@ -784,3 +784,27 @@ table.data th { position: sticky; top: 0; background: var(--panel-2); font-weigh
 .pos-free .t { font-weight: 600; }
 .coin-note svg:last-child:not(:first-child) { margin-left: auto; }
 .coin.clickable .coin-note { align-items: center; }
+
+/* Kauf-Bilder einlesen */
+.pos-sec-b { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.pos-empty-b { display: flex; gap: 8px; flex-wrap: wrap; }
+.buy-steps { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--panel-2); font-size: 14px; color: var(--ink-2); }
+.buy-steps > div { display: flex; gap: 10px; align-items: center; }
+.buy-steps svg { flex: none; width: 17px; height: 17px; color: var(--btc); }
+.buy-pick { display: flex; gap: 8px; flex-wrap: wrap; }
+.buy-pick .btn { flex: 1 1 180px; }
+.buy-row { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "ck img img" ". m a" ". d c" ". n n"; }
+.buy-row:not(:has(.buy-crop)) { grid-template-areas: "ck m a" ". d c" ". n n"; }
+.buy-crop { grid-area: img; display: block; max-width: 100%; max-height: 64px; justify-self: end; border-radius: 8px; background: #000; }
+.buy-f { position: relative; display: block; min-width: 0; }
+.buy-f .scan-in { padding-right: 42px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.buy-f > span { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-size: 12px; font-weight: 600; color: var(--ink-3); pointer-events: none; }
+.buy-row .scan-a .scan-in { text-align: right; }
+.buy-row .buy-px { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: right; }
+.buy-row .buy-px b.pos { color: var(--pos); } .buy-row .buy-px b.neg, .buy-row .buy-px .neg { color: var(--neg); }
+.buy-row.off > .buy-f, .buy-row.off > .scan-d, .buy-row.off > .buy-px { opacity: .5; }
+.buy-row .warn-t { display: inline-flex; gap: 4px; align-items: center; color: var(--warn); font-weight: 600; }
+.buy-row .warn-t svg { width: 13px; height: 13px; }
+.buy-row.odd .buy-f .scan-in { border-color: color-mix(in srgb, var(--st-warn) 60%, transparent); }
+.buy-f > .buy-q { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); height: 26px; padding: 0 7px; border: 0; border-radius: 7px; background: var(--panel); color: var(--ink-2); font-size: 12px; font-weight: 650; cursor: pointer; }
+.buy-f:has(.buy-q) .scan-in { padding-right: 60px; }

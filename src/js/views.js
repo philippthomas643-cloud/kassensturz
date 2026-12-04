@@ -502,7 +502,7 @@ VIEWS.konten = function () {
     const g = d.byCur[c];
     h += '<section class="panel c12"><div class="group-h" style="padding:0 0 4px"><span class="gt"><span class="sw" style="background:' + CUR[c].color + '"></span>' + CUR[c].name + " · " + c + "</span>" +
       '<span class="gv"><b>' + fmtAmt(g.native, c) + "</b>" + (c !== "EUR" ? " · " + (g.eur == null ? "Kurs fehlt" : "≈ " + fmtEUR(g.eur)) : "") + "</span></div>" +
-      (COINS.includes(c) ? coinLineHtml(c) : "") +
+      (COINS.includes(c) ? coinLineHtml(c) : "") + (c === "BTC" ? buyScanLineHtml() : "") +
       '<div class="rows">' + list.map(accRowFull).join("") + "</div></section>";
   }
   h += "</div>";

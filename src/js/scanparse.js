@@ -273,6 +273,168 @@ const SCANPARSE = (() => {
     return res;
   }
 
+  /* ---------- BTC-Käufe (Kaufbestätigung, Sparplan-Liste) ---------- */
+  // Menge: „0,00118 BTC“, „+0.00052 BTC“, „₿ 0,0012“, „118.000 sats“
+  const NUM = "(\\d{1,3}(?:[.,' ]\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)?)";
+  const COIN_RE = new RegExp("([+\\-−–]\\s?)?(?:₿\\s?)?" + NUM + "\\s?(btc|xbt|sats?|satoshis?|₿)(?![a-zäöü])(?!\\s?=)", "gi");
+  const COIN_PRE_RE = new RegExp("([+\\-−–]\\s?)?₿\\s?" + NUM + "(?!\\s?(?:btc|xbt|sats?))", "gi");
+  const RECEIVED = /\b(empfangen|received|eingang|eingegangen|deposit|einzahlung)\b/i;
+  const BUY_PRICE = /(preis|kurs|price|rate|zum kurs|ausführungskurs|ausfuehrungskurs|pro\s?(?:btc|₿|bitcoin)|per\s?(?:btc|₿|bitcoin)|1\s?(?:btc|₿)\s?=|@)/i;
+  const BUY_FEE = /(gebühr|gebuehr|fee|provision|spread|transaktionskosten|ordergebühr|netzwerk)/i;
+  const BUY_TOTAL = /(gesamt|total|summe|bezahlt|gezahlt|ausgegeben|spent|you paid|du zahlst|du hast .*gezahlt|insgesamt|kaufbetrag|investiert|invested|abgebucht|belastet|sparrate|sparbetrag)/i;
+  const BUY_TOTAL_WEAK = /(betrag|amount|kosten|wert|value)/i;
+  const SELL_WORDS = /\b(verkauf|verkauft|verkaufen|sold|sell|auszahlung|withdrawal|withdraw|gesendet|sent|versendet)\b/i;
+  const BUY_WORDS = /\b(kauf|kaufen|gekauft|kauforder|bought|buy|purchase|sparplan|recurring|dauerauftrag|dca)\b/i;
+  function coinNum(str, unit) {
+    let t = String(str).replace(/[\s']/g, "");
+    if (/^sat/i.test(unit)) return parseInt(t.replace(/[.,]/g, ""), 10) / 1e8;
+    const dot = t.lastIndexOf("."), com = t.lastIndexOf(",");
+    if (dot >= 0 && com >= 0) { const dec = Math.max(dot, com); t = t.slice(0, dec).replace(/[.,]/g, "") + "." + t.slice(dec + 1); }
+    else if ((t.match(/[.,]/g) || []).length > 1) t = t.replace(/[.,]/g, "");
+    else t = t.replace(",", ".");
+    return parseFloat(t);
+  }
+  /** OCR-Fehler in Zahlen glätten: „0, 0104231“ → „0,0104231“, „0.,01“ → „0,01“, O/l in Ziffern. */
+  function normNums(s) {
+    return String(s)
+      .replace(/(\d)\s*([.,])\s*([.,])\s*(\d)/g, "$1$3$4")
+      .replace(/(\d)([.,])\s+(\d)/g, "$1$2$3")
+      .replace(/([+\-−–])\s?[A-Za-z]([.,]\d{4,}\s?(?:BTC|btc))/g, "$10$2")
+      .replace(/([+\-−–]?)\b([0-9OoIl]+[.,][0-9OoIl]+)(\s?)(BTC|btc|USDT|EUR|€)/g, (m, sg, num, sp, u) => sg + num.replace(/[Oo]/g, "0").replace(/[Il]/g, "1") + sp + u)
+      .replace(/([+\-−–]?)\b(\d[0-9Oo]*)(\s?)(USDT|EUR|€)/g, (m, sg, num, sp, u) => sg + num.replace(/[Oo]/g, "0") + sp + u);
+  }
+  function coinsIn(s) {
+    s = normNums(s);
+    const out = [];
+    const push = (m, unit, i) => {
+      const v = coinNum(m[2], unit);
+      if (isFinite(v) && v > 0 && v < 1000) out.push({ value: Math.round(v * 1e8) / 1e8, neg: !!(m[1] && m[1].trim() !== "+"), plus: !!(m[1] && m[1].trim() === "+"), index: i });
+    };
+    let m;
+    COIN_RE.lastIndex = 0;
+    while ((m = COIN_RE.exec(s))) push(m, m[3], m.index);
+    COIN_PRE_RE.lastIndex = 0;
+    while ((m = COIN_PRE_RE.exec(s))) if (!out.some((o) => Math.abs(o.index - m.index) < 3)) push(m, "btc", m.index);
+    return out;
+  }
+  /** Euro/USDT/US-Dollar-Beträge (Dollar zählt wie USDT). */
+  function fiatIn(s) {
+    const t = normNums(s).replace(/\$\s?(\d[\d.,]*)/g, "$1 USDT").replace(/(\d)\s?(?:US\$|USDC?|usd)(?![a-z])/gi, "$1 USDT").replace(/\b(\d+)\s+(\d{2})\s?(€|EUR|USDT)/g, "$1,$2 $3");
+    return findMoney(t).filter((x) => x.cur !== "BTC").map((x) => ({ value: x.value, cur: x.cur, neg: x.sign === "-", plus: x.sign === "+" }));
+  }
+  function detectPlatform(text) {
+    const t = text.toLowerCase();
+    const L = [["exodus", "Exodus"], ["moonpay", "MoonPay"], ["ledger live", "Ledger Live"], ["relai", "Relai"], ["bitpanda", "Bitpanda"], ["coinbase", "Coinbase"], ["binance", "Binance"], ["kraken", "Kraken"], ["revolut", "Revolut"], ["pocket", "Pocket"], ["strike", "Strike"], ["bison", "Bison"], ["trade republic", "Trade Republic"], ["crypto.com", "Crypto.com"], ["bitvavo", "Bitvavo"], ["21bitcoin", "21bitcoin"], ["bitstack", "Bitstack"], ["swan", "Swan"], ["n26", "N26"], ["scalable", "Scalable"], ["bitget", "Bitget"], ["bybit", "Bybit"], ["okx", "OKX"]];
+    for (const [k, v] of L) if (t.includes(k)) return v;
+    return null;
+  }
+  /** Zeilen, die auf gleicher Höhe liegen (Bezeichnung links, Wert rechts), zu einer Reihe zusammenfassen. */
+  function toRows(raw) {
+    const ls = (raw || []).map((l) => { const b = l.bbox || l.b; return { text: String(l.text || "").replace(/\s+/g, " ").trim(), x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, cy: (b.y0 + b.y1) / 2, h: b.y1 - b.y0 }; }).filter((l) => l.text);
+    ls.sort((a, b) => a.cy - b.cy || a.x0 - b.x0);
+    const rows = [];
+    for (const l of ls) {
+      const r = rows[rows.length - 1];
+      if (r && Math.abs(l.cy - r.cy) < Math.min(l.h, r.h) * 0.55) { r.parts.push(l); r.y1 = Math.max(r.y1, l.y1); }
+      else rows.push({ parts: [l], cy: l.cy, y0: l.y0, y1: l.y1, h: l.h });
+    }
+    for (const r of rows) { r.parts.sort((a, b) => a.x0 - b.x0); r.text = r.parts.map((p) => p.text).join("   "); r.h = r.y1 - r.y0; }
+    for (const r of rows) {
+      // Bereich der Beträge in der Reihe (für den Bildausschnitt zum Nachprüfen)
+      const amt = r.parts.filter((p) => /\d/.test(p.text) && /btc|usdt|eur|€|\$|sats/i.test(p.text));
+      const ps = amt.length ? amt : r.parts;
+      r.ax0 = Math.min.apply(null, ps.map((p) => p.x0)); r.ax1 = Math.max.apply(null, ps.map((p) => p.x1 || p.x0 + 50));
+    }
+    return rows;
+  }
+  const plausible = (paid, qty) => qty > 0 && paid > 0 && paid / qty > 4000 && paid / qty < 1.5e6;
+  /** Datum in einer Zeile – ein ausgeschriebenes Datum zählt vor „Heute“ (z. B. „3.12.2026 – Heute“). */
+  function buyDate(text, today) {
+    const d = findDate(String(text).replace(/\b(heute|gestern|vorgestern|today|yesterday|jetzt|now)\b/gi, " "), today);
+    if (d.date) return d;
+    const r = findDate(text, today);
+    return { date: r.date, time: r.time || d.time };
+  }
+  function parseBuys(raw, W, H, opt) {
+    const today = dayOnly(opt && opt.today ? new Date(opt.today) : new Date());
+    const rows = toRows(raw);
+    const all = rows.map((r) => r.text).join("\n");
+    const res = { platform: detectPlatform(all), buys: [], skipped: 0, note: "", text: all.slice(0, 4000) };
+    for (const r of rows) { r.coins = coinsIn(r.text); r.fiats = fiatIn(r.text); r.d = buyDate(r.text, today); }
+    // Gibt es Beträge mit „+“? Dann zählen nur die (Kontostand, Tagesänderung usw. haben kein Vorzeichen).
+    const anyPlus = rows.some((r) => r.coins.some((c) => c.plus));
+    for (const r of rows) r.coins = r.coins.filter((c) => (anyPlus ? c.plus || c.neg : true));
+    const coinRows = rows.filter((r) => r.coins.length);
+    res.unread = rows.filter((r) => !r.coins.length && /\bBTC\b/i.test(r.text) && /\d/.test(r.text) && !/=/.test(r.text)).length;
+    const boxOf = (rs) => ({ x0: Math.min.apply(null, rs.map((r) => r.ax0)), x1: Math.max.apply(null, rs.map((r) => r.ax1)), y0: Math.min.apply(null, rs.map((r) => r.y0)), y1: Math.max.apply(null, rs.map((r) => r.y1)) });
+    const distinct = Array.from(new Set(coinRows.flatMap((r) => r.coins.map((c) => c.value.toFixed(8)))));
+    const sellOnly = SELL_WORDS.test(all) && !BUY_WORDS.test(all.replace(/verkauf\w*/gi, ""));
+    const firstDate = () => { for (const r of rows) if (r.d.date && /\d/.test(r.text)) return r.d; return { date: null, time: null }; };
+    const payOf = (f) => !f.plus; // „+€500“ beim Empfang ist der heutige Wert, kein Kaufpreis
+    if (!distinct.length) return res;
+    if (distinct.length === 1 && coinRows.length === 1) {
+      // Einzelne Kaufbestätigung: Menge, Kurs, Gebühr, Gesamtbetrag
+      if (sellOnly || coinRows[0].coins.every((c) => c.neg)) { res.skipped = 1; res.note = "Verkauf"; return res; }
+      const qty = +distinct[0];
+      let price = null, fee = 0, total = null, weak = null;
+      for (const r of rows) {
+        const fs = r.fiats.filter(payOf);
+        if (!fs.length) continue;
+        const f = fs[fs.length - 1];
+        if (BUY_FEE.test(r.text)) fee += f.value;
+        else if (BUY_PRICE.test(r.text) && f.value > 1000) price = price || f;
+        else if (BUY_TOTAL.test(r.text)) { if (!total || f.value > total.value) total = f; }
+        else if (BUY_TOTAL_WEAK.test(r.text) && !weak) weak = f;
+      }
+      if (!total && weak && plausible(weak.value, qty)) total = weak;
+      if (!total) {
+        // größter Betrag, der als Gesamtpreis für diese Menge passt
+        const cands = rows.flatMap((r) => (BUY_FEE.test(r.text) ? [] : r.fiats.filter(payOf))).filter((f) => plausible(f.value, qty));
+        if (price) total = cands.find((f) => Math.abs(f.value - qty * price.value) / f.value < 0.05) || null;
+        if (!total && cands.length) total = cands.reduce((a, b) => (b.value > a.value ? b : a));
+      }
+      let paid = total ? total.value : price ? qty * price.value + fee : null;
+      const quote = total ? total.cur : price ? price.cur : "EUR";
+      if (paid != null && !plausible(paid, qty)) paid = null;
+      const d = rows.find((r) => /datum|date|zeit|time|ausgeführt|executed|am\s/i.test(r.text) && r.d.date) || null;
+      const dd = d ? d.d : firstDate();
+      res.buys.push({ qty, paid: paid != null ? Math.round(paid * 100) / 100 : null, quote, price: price ? price.value : paid != null ? paid / qty : null, fee: fee || 0, date: dd.date || iso(today), time: dd.time || coinRows[0].d.time, dateGuessed: !dd.date, received: paid == null && RECEIVED.test(all),
+        box: boxOf(rows.filter((r) => r === coinRows[0] || (total && r.fiats.some((f) => f.value === total.value)))), cbox: boxOf([coinRows[0]]) });
+      return res;
+    }
+    // Liste (Swap-Verlauf, Sparplan, „Letzte Aktionen“): jede Reihe mit Menge ist ein Eintrag.
+    // Zum Eintrag gehören die Reihen direkt darüber/darunter (Uhrzeit, Betrag), Tages-Überschriften setzen das Datum.
+    const isHeader = (r) => !r.coins.length && !r.fiats.length && r.d.date && !r.d.time && r.text.replace(/[^A-Za-zÄÖÜäöü]/g, "").length < 14;
+    const coinIdx = rows.map((r, i) => (r.coins.length ? i : -1)).filter((i) => i >= 0);
+    const owner = new Map(); // Reihe ohne Menge → nächstgelegener Eintrag
+    rows.forEach((x, j) => {
+      if (x.coins.length || isHeader(x)) return;
+      let best = -1, bd = Infinity;
+      for (const i of coinIdx) { const dist = Math.abs(rows[i].cy - x.cy); if (dist < bd) { bd = dist; best = i; } }
+      if (best >= 0 && bd < Math.max(rows[best].h, x.h) * 2.6) owner.set(j, best);
+    });
+    let header = { date: null, time: null };
+    rows.forEach((r, i) => {
+      if (isHeader(r)) { header = r.d; return; }
+      if (!r.coins.length) return;
+      const c = r.coins[0];
+      const block = [r].concat(rows.filter((x, j) => owner.get(j) === i));
+      const text = block.map((x) => x.text).join("  ");
+      if (c.neg || (SELL_WORDS.test(text) && !BUY_WORDS.test(text.replace(/verkauf\w*/gi, "")))) { res.skipped++; return; }
+      let f = null, time = null, date = null;
+      // Beim Empfang steht neben der Menge nur der heutige Wert – als Kaufpreis zählt dann nur ein abgebuchter Betrag (mit Minus)
+      const recv = RECEIVED.test(text);
+      for (const x of block) {
+        if (!f) f = x.fiats.find((y) => payOf(y) && (!recv || y.neg) && plausible(y.value, c.value)) || null;
+        if (!time && x.d.time) time = x.d.time;
+        if (!date && x.d.date) date = x.d.date;
+      }
+      date = date || header.date;
+      res.buys.push({ qty: c.value, paid: f ? Math.round(f.value * 100) / 100 : null, quote: f ? f.cur : "EUR", price: f ? f.value / c.value : null, fee: 0, date: date || iso(today), time, dateGuessed: !date, received: !f && (RECEIVED.test(text) || block.some((x) => x.fiats.some((y) => y.plus))), box: boxOf(block.filter((x) => x.coins.length || x.fiats.length)), cbox: boxOf([r]) });
+    });
+    return res;
+  }
+
   /* ---------- Kategorie raten ---------- */
   const CATS = [
     ["Abos & Software", /netflix|spotify|\bmax\b|hbo|disney|apple\.com|icloud|itunes|app store|google (one|play|storage)|youtube|prime video|amazon prime|chatgpt|openai|anthropic|claude|adobe|microsoft|dazn|sky\b|audible|canva|notion|dropbox/i],
@@ -295,6 +457,6 @@ const SCANPARSE = (() => {
     return "";
   }
 
-  return { parseScreenshot, parseReceipt, findMoney, findDate, guessCategory, detectBank };
+  return { parseScreenshot, parseReceipt, parseBuys, findMoney, findDate, guessCategory, detectBank };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = SCANPARSE;
